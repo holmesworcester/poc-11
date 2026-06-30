@@ -2,17 +2,18 @@
 //! persisted edge index) vs the clean `Validated` layer (in memory). `Context`
 //! carries only validated offers — the sole inter-projector channel. The validity
 //! distinction lives on [`super::offer::Offer`]; `Context` holds only
-//! `Offer<Validated>`, so a projector physically cannot read unvalidated context.
+//! owner-bearing `Offer<Validated>`, so a projector physically cannot read
+//! unvalidated context and can check which fact produced each offer.
 //!
 //! Invariant checklist (Verus):
 //! Owned invariant: validated context representation.
-//! - [x] Safety: `Context` can contain only `Offer<Validated>`. Verified below
-//!       in this file.
+//! - [x] Safety: `Context` can contain only owner-bearing `Offer<Validated>`.
+//!       Verified below in this file.
 //! - [x] Safety: unvalidated persisted edges cannot be placed in `Context`.
 //!       Verified below in this file.
-//! - [x] Safety: `has_offer` answers only whether an exact validated match
-//!       address is present; it does not inspect fact bodies or storage. Verified
-//!       below in this file.
+//! - [x] Safety: owner-sensitive lookup answers only whether an exact validated
+//!       owner/role/key match is present; it does not inspect fact bodies or
+//!       storage. Verified below in this file.
 //! Imported theorem checklist:
 //! - [x] `core::offer`: only validated offers have type `Offer<Validated>`.
 //!       Proven in `src/core/offer_unproven.rs::validated_offer_typestate_only`.
@@ -26,8 +27,9 @@
 //! - Prove `Context` has no public constructor that accepts asserted offers.
 //! - Prove `Context::from` preserves exactly the validated offer vector supplied
 //!   by the engine.
-//! - Prove `has_offer` is a pure membership query over role/key in that vector;
-//!   storage and fact bodies are not available.
+//! - Prove context lookups are pure membership queries over owner/role/key in
+//!   that vector; storage and fact bodies are not available.
+use super::item::FactId;
 use super::offer::{Key, Offer, Role};
 use vstd::prelude::*;
 
@@ -35,6 +37,7 @@ verus! {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ContextLookupCore {
+    pub owner_matches: bool,
     pub role_matches: bool,
     pub key_matches: bool,
     pub matched: bool,
@@ -53,11 +56,16 @@ pub closed spec fn context_shape_spec() -> ContextShapeCore {
     }
 }
 
-pub closed spec fn context_lookup_spec(role_matches: bool, key_matches: bool) -> ContextLookupCore {
+pub closed spec fn context_lookup_spec(
+    owner_matches: bool,
+    role_matches: bool,
+    key_matches: bool,
+) -> ContextLookupCore {
     ContextLookupCore {
+        owner_matches,
         role_matches,
         key_matches,
-        matched: role_matches && key_matches,
+        matched: owner_matches && role_matches && key_matches,
     }
 }
 
@@ -74,25 +82,29 @@ pub fn context_shape_core() -> (shape: ContextShapeCore)
 }
 
 pub fn context_lookup_core(
+    owner_matches: bool,
     role_matches: bool,
     key_matches: bool,
 ) -> (lookup: ContextLookupCore)
     ensures
-        lookup == context_lookup_spec(role_matches, key_matches),
-        lookup.matched == (role_matches && key_matches),
+        lookup == context_lookup_spec(owner_matches, role_matches, key_matches),
+        lookup.matched == (owner_matches && role_matches && key_matches),
 {
     ContextLookupCore {
+        owner_matches,
         role_matches,
         key_matches,
-        matched: role_matches && key_matches,
+        matched: owner_matches && role_matches && key_matches,
     }
 }
 
-pub proof fn context_lookup_exact(role_matches: bool, key_matches: bool)
+pub proof fn context_lookup_exact(owner_matches: bool, role_matches: bool, key_matches: bool)
     ensures
-        context_lookup_spec(role_matches, key_matches).matched == (role_matches && key_matches),
-        context_lookup_spec(role_matches, key_matches).role_matches == role_matches,
-        context_lookup_spec(role_matches, key_matches).key_matches == key_matches,
+        context_lookup_spec(owner_matches, role_matches, key_matches).matched
+            == (owner_matches && role_matches && key_matches),
+        context_lookup_spec(owner_matches, role_matches, key_matches).owner_matches == owner_matches,
+        context_lookup_spec(owner_matches, role_matches, key_matches).role_matches == role_matches,
+        context_lookup_spec(owner_matches, role_matches, key_matches).key_matches == key_matches,
 {
 }
 
@@ -132,11 +144,19 @@ impl Context {
         Self { offers }
     }
 
-    /// "Is the offer on `key` validated?" — for a link, "is my parent valid?".
+    /// "Is this exact owner/key statement validated?"
+    pub fn has_offer_from(&self, owner: FactId, role: Role, key: &Key) -> bool {
+        self.offers
+            .iter()
+            .any(|o| context_lookup_core(o.owner() == owner, o.role == role, &o.key == key).matched)
+    }
+
+    /// "Is the offer on `key` validated?" This is a presence query only; fact
+    /// families that depend on a specific provider should call `has_offer_from`.
     pub fn has_offer(&self, role: Role, key: &Key) -> bool {
         self.offers
             .iter()
-            .any(|o| context_lookup_core(o.role == role, &o.key == key).matched)
+            .any(|o| context_lookup_core(true, o.role == role, &o.key == key).matched)
     }
 }
 
@@ -165,8 +185,14 @@ mod tests {
     fn context_lookup_requires_exact_validated_role_and_key() {
         let wanted = key(1);
         let other = key(2);
-        let ctx = Context::from(vec![Offer::offer(ROLE, wanted).validate()]);
+        let owner = key(9).0;
+        let other_owner = key(10).0;
+        let ctx = Context::from(vec![Offer::offer(ROLE, wanted).validate(owner)]);
 
+        assert!(ctx.has_offer_from(owner, ROLE, &wanted));
+        assert!(!ctx.has_offer_from(other_owner, ROLE, &wanted));
+        assert!(!ctx.has_offer_from(owner, ROLE, &other));
+        assert!(!ctx.has_offer_from(owner, OTHER_ROLE, &wanted));
         assert!(ctx.has_offer(ROLE, &wanted));
         assert!(!ctx.has_offer(ROLE, &other));
         assert!(!ctx.has_offer(OTHER_ROLE, &wanted));

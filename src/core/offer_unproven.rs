@@ -2,10 +2,12 @@
 //! validity. `extract` emits `Offer<Asserted>` (syntactic, content-pure, possibly
 //! from a forged or not-yet-valid fact); the index persists that dirty layer.
 //! [`Offer::validate`] is the ONLY bridge to `Offer<Validated>`, the clean evidence
-//! that populates a [`crate::core::typestate::Context`]. A `kind` field carries
-//! both needs and offers under one type; only offers are ever promoted (a need is a
-//! lookup key, never "validated"). Edges are *valueless* (§6): matching is on the
-//! key, and any value is read from the fact body at project time.
+//! that populates a [`crate::core::typestate::Context`]. A validated offer carries
+//! the offering fact id, because owner identity is part of the evidence a
+//! projector must be able to check. A `kind` field carries both needs and offers
+//! under one type; only offers are ever promoted (a need is a lookup key, never
+//! "validated"). Edges are *valueless* (§6): matching is on the key, and any value
+//! is read from the fact body at project time.
 //!
 //! Invariant checklist (Verus):
 //! Owned invariant: edge representation and promotion shape.
@@ -16,8 +18,8 @@
 //!       Verified below in this file.
 //! - [ ] Safety: only offers, never needs, may be promoted to validated context.
 //!       This is an engine authority precondition, not an edge-shape theorem.
-//! - [x] Safety: promotion preserves the asserted edge's address and metadata; it
-//!       adds no new authority payload.
+//! - [x] Safety: promotion preserves the asserted edge's address and metadata,
+//!       and attaches the offering fact id as the validated owner.
 //!       Verified below in this file.
 //! - [ ] Safety: the authority to call promotion belongs to `core::engine`.
 //! Imported theorem checklist:
@@ -37,6 +39,7 @@
 //!   promotion authority.
 use std::marker::PhantomData;
 
+use super::item::FactId;
 use super::typestate::{Asserted, Validated};
 use vstd::prelude::*;
 
@@ -316,6 +319,7 @@ pub enum Binding {
 /// already fit the real model.
 #[derive(Clone, Copy)]
 pub struct Offer<V> {
+    owner: Option<FactId>,
     pub kind: EdgeKind,
     pub role: Role,
     pub scope: Scope,
@@ -342,6 +346,7 @@ impl Offer<Asserted> {
     fn edge(kind: EdgeKind, role: Role, key: Key) -> Self {
         let shape = asserted_edge_core(edge_kind_to_core(kind)).shape;
         Self {
+            owner: None,
             kind: core_to_edge_kind(shape.kind),
             role,
             scope: core_to_scope(shape.scope),
@@ -354,16 +359,16 @@ impl Offer<Asserted> {
 
     /// The ONLY bridge to the clean layer. The caller must have validated the
     /// owning item (its `project` returned `Valid`); Stage 1 turns that
-    /// precondition into a Verus `requires`. The doc writes
-    /// `validate(o) -> Option<Offer<Validated>>`; the Option lives one level up, in
-    /// `project`'s `Validity`, so this per-offer step is infallible.
-    pub(in crate::core) fn validate(self) -> Offer<Validated> {
+    /// precondition into a Verus `requires`. The owner id is attached here so
+    /// projectors can check which valid fact produced the context evidence.
+    pub(in crate::core) fn validate(self, owner: FactId) -> Offer<Validated> {
         let shape = validate_edge_core(TypedEdgeCore {
             layer: EdgeLayerCore::Asserted,
             shape: edge_shape_to_core(&self),
         })
         .shape;
         Offer {
+            owner: Some(owner),
             kind: core_to_edge_kind(shape.kind),
             role: self.role,
             scope: core_to_scope(shape.scope),
@@ -381,6 +386,14 @@ impl<V> Offer<V> {
     }
     pub fn is_offer(&self) -> bool {
         matches!(self.kind, EdgeKind::Offer)
+    }
+}
+
+impl Offer<Validated> {
+    /// The fact id whose successful projection produced this validated offer.
+    pub fn owner(&self) -> FactId {
+        self.owner
+            .expect("Offer<Validated> is constructed only by validate(owner)")
     }
 }
 
@@ -423,8 +436,10 @@ mod tests {
     #[test]
     fn validation_preserves_runtime_address_and_edge_metadata() {
         let asserted = Offer::offer(TEST_ROLE, key(11));
-        let validated = asserted.validate();
+        let owner = key(13).0;
+        let validated = asserted.validate(owner);
 
+        assert_eq!(validated.owner(), owner);
         assert_eq!(validated.kind, asserted.kind);
         assert_eq!(validated.role, asserted.role);
         assert_eq!(validated.scope, asserted.scope);

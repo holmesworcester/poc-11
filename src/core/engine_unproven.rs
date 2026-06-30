@@ -64,8 +64,9 @@
 //! - [x] `core::offer`: asserted-to-validated promotion preserves edge address
 //!       and metadata. Proven in
 //!       `src/core/offer_unproven.rs::validate_preserves_offer_address`.
-//! - [x] `core::typestate`: `Context` contains only validated offers and exact
-//!       match lookup has no storage/body access. Proven in
+//! - [x] `core::typestate`: `Context` contains only owner-bearing validated
+//!       offers, and owner-sensitive exact match lookup has no storage/body
+//!       access. Proven in
 //!       `src/core/typestate_unproven.rs::context_validated_only` and
 //!       `src/core/typestate_unproven.rs::context_lookup_exact`.
 //! - [x] Local engine promotion/context gate shape. Proven below by
@@ -1174,12 +1175,6 @@ impl<P: Projector> MemIndex<P> {
     }
 }
 
-#[derive(Clone, Copy)]
-pub struct ValidatedOffer {
-    pub owner: FactId,
-    pub offer: Offer<Validated>,
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct RecordedDependency {
     pub consumer: FactId,
@@ -1241,7 +1236,7 @@ pub struct EngineState<P: Projector> {
     pub mem: MemIndex<P>,
     pub projector_state: P::State,
     pub validity: ValidityIndex,
-    pub validated: Vec<ValidatedOffer>,
+    pub validated: Vec<Offer<Validated>>,
     pub dependencies: Vec<RecordedDependency>,
     promoted_offers: Vec<(FactId, EdgeAddr)>,
     to_admit: Vec<FactId>,
@@ -1410,11 +1405,7 @@ where
                     continue;
                 }
                 self.promoted_offers.push((id, addr));
-                let validated = ValidatedOffer {
-                    owner: id,
-                    offer: offer.validate(),
-                };
-                self.validated.push(validated);
+                self.validated.push(offer.validate(id));
                 for needer in self.mem.needers(addr) {
                     self.enqueue_project_if_not_valid(needer);
                 }
@@ -1516,7 +1507,7 @@ where
     fn has_validated_offer(&self, addr: EdgeAddr) -> bool {
         self.validated
             .iter()
-            .any(|vo| EdgeAddr::from_offer(&vo.offer) == addr)
+            .any(|offer| EdgeAddr::from_offer(offer) == addr)
     }
 
     fn needs_satisfied(&self, edges: &[Offer<Asserted>]) -> bool {
@@ -1533,20 +1524,21 @@ where
                 .validated
                 .iter()
                 .copied()
-                .filter(|vo| EdgeAddr::from_offer(&vo.offer) == addr)
+                .filter(|offer| EdgeAddr::from_offer(offer) == addr)
                 .collect();
-            for vo in providers {
+            for offer in providers {
+                let provider = offer.owner();
                 debug_assert!(self.validity.get(&consumer) == Some(&Validity::Valid));
-                debug_assert!(self.validity.get(&vo.owner) == Some(&Validity::Valid));
-                debug_assert_eq!(EdgeAddr::from_offer(&vo.offer), addr);
+                debug_assert!(self.validity.get(&provider) == Some(&Validity::Valid));
+                debug_assert_eq!(EdgeAddr::from_offer(&offer), addr);
                 if !self.dependencies.iter().any(|dep| {
                     runtime_fact_id_eq_core(dep.consumer, consumer)
-                        && runtime_fact_id_eq_core(dep.provider, vo.owner)
+                        && runtime_fact_id_eq_core(dep.provider, provider)
                         && dep.addr == addr
                 }) {
                     self.dependencies.push(RecordedDependency {
                         consumer,
-                        provider: vo.owner,
+                        provider,
                         addr,
                     });
                 }
@@ -1561,14 +1553,14 @@ where
             for vo in self
                 .validated
                 .iter()
-                .filter(|vo| EdgeAddr::from_offer(&vo.offer) == addr)
+                .filter(|offer| EdgeAddr::from_offer(offer) == addr)
             {
-                debug_assert!(self.validity.get(&vo.owner) == Some(&Validity::Valid));
+                debug_assert!(self.validity.get(&vo.owner()) == Some(&Validity::Valid));
                 debug_assert!(self.promoted_offers.iter().any(|(owner, promoted_addr)| {
-                    runtime_fact_id_eq_core(*owner, vo.owner)
-                        && *promoted_addr == EdgeAddr::from_offer(&vo.offer)
+                    runtime_fact_id_eq_core(*owner, vo.owner())
+                        && *promoted_addr == EdgeAddr::from_offer(vo)
                 }));
-                offers.push(vo.offer);
+                offers.push(*vo);
             }
         }
         Context::from(offers)

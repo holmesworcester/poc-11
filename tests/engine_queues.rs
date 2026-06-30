@@ -39,11 +39,11 @@ fn assert_valid(engine: &EngineState<LinkProjector>, id: FactId) {
 fn assert_validated_offer_provenance(engine: &EngineState<LinkProjector>) {
     for vo in &engine.validated {
         assert_eq!(
-            engine.validity.get(&vo.owner),
+            engine.validity.get(&vo.owner()),
             Some(&Validity::Valid),
             "validated offer must come from a valid owner"
         );
-        assert_eq!(vo.offer.role, LINK);
+        assert_eq!(vo.role, LINK);
     }
 }
 
@@ -388,7 +388,7 @@ fn same_key_with_wrong_role_does_not_satisfy_verified_readiness() {
 
     assert_eq!(engine.validity.get(&provider), Some(&Validity::Valid));
     assert_eq!(engine.validated.len(), 1);
-    assert_eq!(engine.validated[0].offer.role, GATE_B);
+    assert_eq!(engine.validated[0].role, GATE_B);
     assert_eq!(engine.projector_state.calls, 1);
 
     let needer = engine.admit_item(GateItem::NeedsRoleA {
@@ -427,7 +427,7 @@ fn child_with_wrong_root_domain_does_not_validate() {
         !engine
             .validated
             .iter()
-            .any(|vo| vo.owner == child_id && vo.offer.key == valid_link_key(child_id, root_b_id)),
+            .any(|vo| vo.owner() == child_id && vo.key == valid_link_key(child_id, root_b_id)),
         "wrong-root child must not promote its claimed valid_link statement"
     );
 }

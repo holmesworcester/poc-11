@@ -213,7 +213,7 @@ validity:
 
 ```rust
 struct Offer<V> { /* role, scope, key, value */ }
-fn validate(o: Offer<Asserted>, /* proof */) -> Option<Offer<Validated>>;
+fn validate(owner: FactId, o: Offer<Asserted>, /* proof */) -> Option<Offer<Validated>>;
 fn use_in_state(o: Offer<Validated>);   // Asserted won't compile here
 ```
 
