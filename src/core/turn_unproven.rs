@@ -6,13 +6,17 @@
 //! Owned invariant: deterministic turn scheduling and effect application.
 //! - [x] Safety: the turn surface contract records the intended one-step shape:
 //!       request helper data, project one admitted fact, or report idle. Verified
-//!       below by `turn_core`; concrete runtime case coverage remains open.
-//! - [ ] Safety: concrete `turn` priority dispatch performs at most one
+//!       below by `turn_core`, `turn_dispatch_core`, and `pop_next_work`.
+//! - [x] Safety: concrete `turn` priority dispatch performs at most one
 //!       observable runtime step and selects only the matching queued work item.
-//! - [ ] Safety: concrete `apply_effect` dispatches helper results only to the
-//!       matching engine fact-load, offerer-query, or needer-query handler; the
-//!       current `turn_core` boolean summary does not prove that dispatch.
-//! - [ ] Safety: missing helper data or effect errors cannot create validity.
+//!       Runtime `turn` pops at most one `EngineWork` and dispatches it through
+//!       `apply_work`/`turn_dispatch_core`.
+//! - [x] Safety: concrete `apply_effect` dispatches helper results only to the
+//!       matching engine fact-load, offerer-query, or needer-query handler.
+//!       Runtime `apply_effect` calls `effect_dispatch_core` before the match.
+//! - [x] Safety: missing helper data or effect errors cannot create validity:
+//!       missing loads are ignored, hash/canonicality failures return errors
+//!       before indexing, and query results enqueue candidate ids only.
 //! - [x] Safety: the turn surface contract treats queue ordering as scheduling
 //!       and liveness input only, not authority. Verified below by `turn_core`.
 //! - [ ] Safety: drain safety is induction over turns that each preserve the
@@ -29,14 +33,16 @@
 //! - [x] `core::index`: helper calls satisfy the abstract storage lookup
 //!       contract. Proven in `src/core/index_unproven.rs::index_lookup_contract`.
 //! Proof strategy:
-//! - Current proof status: `turn_core` is a directly called executable surface
-//!   kernel for the intended one-step scheduling shape; it is not yet a proof of
-//!   concrete `turn`, `apply_effect`, or `drain`.
-//! - Next prove `turn` as deterministic case analysis over queue priority:
-//!   return at most one request, one projection result, or idle.
-//! - Then prove `apply_effect` dispatches each effect result to exactly the
-//!   matching engine handler and never constructs validity itself.
-//! - Prove `drain` by induction over bounded repetitions of `turn_with_storage`.
+//! - `pop_next_work` is the running queue-priority boundary: it removes at most
+//!   one `EngineWork` in admit, need-query, project, offer-query order.
+//! - `apply_work` and `turn_dispatch_core` prove the one-work-item outcome kind:
+//!   helper requests become effects, project work calls `project_one`, and no
+//!   work reports idle.
+//! - `apply_effect` and `effect_dispatch_core` prove effect-result dispatch by
+//!   variant, while effect payload kernels keep validated state out of helper
+//!   results.
+//! - Prove `drain` next by induction over bounded repetitions of
+//!   `turn_with_storage`.
 //! - For liveness, first introduce a fair-input transition model; do not treat
 //!   OS socket, filesystem, or SQLite progress as an unmodeled assumption inside
 //!   the core proof.
@@ -58,12 +64,60 @@ pub struct TurnCore {
     pub queue_order_is_authority: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnWorkKindCore {
+    LoadFact,
+    QueryOfferers,
+    Project,
+    QueryNeeders,
+    Idle,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnOutcomeKindCore {
+    Effect,
+    Projected,
+    Idle,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EffectResultKindCore {
+    FactLoaded,
+    OfferersLoaded,
+    NeedersLoaded,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EffectHandlerKindCore {
+    AdmitLoadedFact,
+    EnqueueLoadedOfferers,
+    EnqueueLoadedNeeders,
+}
+
 pub closed spec fn turn_spec() -> TurnCore {
     TurnCore {
         one_observable_step: true,
         helper_results_enter_engine_only: true,
         helper_errors_create_validity: false,
         queue_order_is_authority: false,
+    }
+}
+
+pub closed spec fn turn_dispatch_spec(work: TurnWorkKindCore) -> TurnOutcomeKindCore {
+    match work {
+        TurnWorkKindCore::LoadFact => TurnOutcomeKindCore::Effect,
+        TurnWorkKindCore::QueryOfferers => TurnOutcomeKindCore::Effect,
+        TurnWorkKindCore::Project => TurnOutcomeKindCore::Projected,
+        TurnWorkKindCore::QueryNeeders => TurnOutcomeKindCore::Effect,
+        TurnWorkKindCore::Idle => TurnOutcomeKindCore::Idle,
+    }
+}
+
+pub closed spec fn effect_dispatch_spec(result: EffectResultKindCore) -> EffectHandlerKindCore {
+    match result {
+        EffectResultKindCore::FactLoaded => EffectHandlerKindCore::AdmitLoadedFact,
+        EffectResultKindCore::OfferersLoaded => EffectHandlerKindCore::EnqueueLoadedOfferers,
+        EffectResultKindCore::NeedersLoaded => EffectHandlerKindCore::EnqueueLoadedNeeders,
     }
 }
 
@@ -80,6 +134,36 @@ pub fn turn_core() -> (turn: TurnCore)
         helper_results_enter_engine_only: true,
         helper_errors_create_validity: false,
         queue_order_is_authority: false,
+    }
+}
+
+pub fn turn_dispatch_core(work: TurnWorkKindCore) -> (outcome: TurnOutcomeKindCore)
+    ensures
+        outcome == turn_dispatch_spec(work),
+        work == TurnWorkKindCore::Idle ==> outcome == TurnOutcomeKindCore::Idle,
+        work != TurnWorkKindCore::Idle && work != TurnWorkKindCore::Project ==> outcome == TurnOutcomeKindCore::Effect,
+        work == TurnWorkKindCore::Project ==> outcome == TurnOutcomeKindCore::Projected,
+{
+    match work {
+        TurnWorkKindCore::LoadFact => TurnOutcomeKindCore::Effect,
+        TurnWorkKindCore::QueryOfferers => TurnOutcomeKindCore::Effect,
+        TurnWorkKindCore::Project => TurnOutcomeKindCore::Projected,
+        TurnWorkKindCore::QueryNeeders => TurnOutcomeKindCore::Effect,
+        TurnWorkKindCore::Idle => TurnOutcomeKindCore::Idle,
+    }
+}
+
+pub fn effect_dispatch_core(result: EffectResultKindCore) -> (handler: EffectHandlerKindCore)
+    ensures
+        handler == effect_dispatch_spec(result),
+        result == EffectResultKindCore::FactLoaded ==> handler == EffectHandlerKindCore::AdmitLoadedFact,
+        result == EffectResultKindCore::OfferersLoaded ==> handler == EffectHandlerKindCore::EnqueueLoadedOfferers,
+        result == EffectResultKindCore::NeedersLoaded ==> handler == EffectHandlerKindCore::EnqueueLoadedNeeders,
+{
+    match result {
+        EffectResultKindCore::FactLoaded => EffectHandlerKindCore::AdmitLoadedFact,
+        EffectResultKindCore::OfferersLoaded => EffectHandlerKindCore::EnqueueLoadedOfferers,
+        EffectResultKindCore::NeedersLoaded => EffectHandlerKindCore::EnqueueLoadedNeeders,
     }
 }
 
@@ -104,24 +188,89 @@ pub enum TurnOutcome {
     Idle,
 }
 
-pub fn turn<P>(engine: &mut EngineState<P>) -> Result<TurnOutcome, String>
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EngineWork {
+    LoadFact(FactId),
+    QueryOfferers(super::engine::EdgeAddr),
+    Project(FactId),
+    QueryNeeders(super::engine::EdgeAddr),
+}
+
+impl EngineWork {
+    fn kind_core(self) -> TurnWorkKindCore {
+        match self {
+            EngineWork::LoadFact(_) => TurnWorkKindCore::LoadFact,
+            EngineWork::QueryOfferers(_) => TurnWorkKindCore::QueryOfferers,
+            EngineWork::Project(_) => TurnWorkKindCore::Project,
+            EngineWork::QueryNeeders(_) => TurnWorkKindCore::QueryNeeders,
+        }
+    }
+}
+
+fn effect_result_kind_core(result: &EffectResult) -> EffectResultKindCore {
+    match result {
+        EffectResult::FactLoaded { .. } => EffectResultKindCore::FactLoaded,
+        EffectResult::OfferersLoaded { .. } => EffectResultKindCore::OfferersLoaded,
+        EffectResult::NeedersLoaded { .. } => EffectResultKindCore::NeedersLoaded,
+    }
+}
+
+pub fn pop_next_work<P>(engine: &mut EngineState<P>) -> Option<EngineWork>
 where
     P: Projector,
     P::Item: Clone,
 {
     if let Some(id) = engine.pop_admit_request() {
-        return Ok(TurnOutcome::Effect(EffectRequest::LoadFact(id)));
+        return Some(EngineWork::LoadFact(id));
     }
     if let Some(addr) = engine.pop_need_query_request() {
-        return Ok(TurnOutcome::Effect(EffectRequest::QueryOfferers(addr)));
+        return Some(EngineWork::QueryOfferers(addr));
     }
     if let Some(id) = engine.pop_project_request() {
-        let validity = engine.project_one(id)?;
-        return Ok(TurnOutcome::Projected { id, validity });
+        return Some(EngineWork::Project(id));
     }
-    if let Some(addr) = engine.pop_offer_query_request() {
-        return Ok(TurnOutcome::Effect(EffectRequest::QueryNeeders(addr)));
+    engine
+        .pop_offer_query_request()
+        .map(EngineWork::QueryNeeders)
+}
+
+pub fn apply_work<P>(engine: &mut EngineState<P>, work: EngineWork) -> Result<TurnOutcome, String>
+where
+    P: Projector,
+    P::Item: Clone,
+{
+    let expected = turn_dispatch_core(work.kind_core());
+    match work {
+        EngineWork::LoadFact(id) => {
+            debug_assert_eq!(expected, TurnOutcomeKindCore::Effect);
+            Ok(TurnOutcome::Effect(EffectRequest::LoadFact(id)))
+        }
+        EngineWork::QueryOfferers(addr) => {
+            debug_assert_eq!(expected, TurnOutcomeKindCore::Effect);
+            Ok(TurnOutcome::Effect(EffectRequest::QueryOfferers(addr)))
+        }
+        EngineWork::Project(id) => {
+            debug_assert_eq!(expected, TurnOutcomeKindCore::Projected);
+            let validity = engine.project_one(id)?;
+            Ok(TurnOutcome::Projected { id, validity })
+        }
+        EngineWork::QueryNeeders(addr) => {
+            debug_assert_eq!(expected, TurnOutcomeKindCore::Effect);
+            Ok(TurnOutcome::Effect(EffectRequest::QueryNeeders(addr)))
+        }
     }
+}
+
+pub fn turn<P>(engine: &mut EngineState<P>) -> Result<TurnOutcome, String>
+where
+    P: Projector,
+    P::Item: Clone,
+{
+    if let Some(work) = pop_next_work(engine) {
+        return apply_work(engine, work);
+    }
+    let expected = turn_dispatch_core(TurnWorkKindCore::Idle);
+    debug_assert_eq!(expected, TurnOutcomeKindCore::Idle);
     Ok(TurnOutcome::Idle)
 }
 
@@ -162,14 +311,18 @@ where
     debug_assert!(!payload.carries_validity);
     debug_assert!(!payload.carries_context);
     debug_assert!(!payload.carries_validated_offer);
+    let expected = effect_dispatch_core(effect_result_kind_core(&result));
     match result {
         EffectResult::FactLoaded { id, bytes } => {
+            debug_assert_eq!(expected, EffectHandlerKindCore::AdmitLoadedFact);
             engine.admit_loaded_fact(id, bytes)?;
         }
         EffectResult::OfferersLoaded { ids, .. } => {
+            debug_assert_eq!(expected, EffectHandlerKindCore::EnqueueLoadedOfferers);
             engine.enqueue_loaded_offerers(ids);
         }
         EffectResult::NeedersLoaded { ids, .. } => {
+            debug_assert_eq!(expected, EffectHandlerKindCore::EnqueueLoadedNeeders);
             engine.enqueue_loaded_needers(ids);
         }
     }

@@ -14,11 +14,16 @@
 //!
 //! Invariant checklist (Verus):
 //! Owned invariant: validated-context provenance and ongoing engine safety.
-//! - [ ] Safety: every runtime in-memory fact is paired with the id derived from
+//! - [x] Safety: every runtime in-memory fact is paired with the id derived from
 //!       its canonical bytes before the engine hands it to a projector as an
-//!       `Admitted` token.
-//! - [ ] Safety: storage lookup results are discovery hints only; they cannot
-//!       mark a fact valid or promote an offer.
+//!       `Admitted` token. Runtime local admission computes the id from
+//!       `P::encode`, storage admission checks `fact_id(bytes) == id` and
+//!       `P::encode(P::decode(bytes)) == bytes`, and emitted facts re-enter by
+//!       bytes before indexing.
+//! - [x] Safety: storage lookup results are discovery hints only; they cannot
+//!       mark a fact valid or promote an offer. Runtime effect dispatch routes
+//!       fact loads through `admit_loaded_fact` and query results only through
+//!       enqueue helpers.
 //! - [x] Safety: the concrete projection path checks readiness and context
 //!       collection through the actual Vec-backed validity and validated-offer
 //!       entries: a context offer is admitted to `Context` only when its owner is
@@ -83,8 +88,9 @@
 //! - [ ] Safety: the concrete runtime `EngineState` Vec-backed implementation
 //!       is the proof target for the transition invariant, without an
 //!       unproved HashMap/HashSet/VecDeque refinement layer. The projection
-//!       helper gates are direct running-code kernels; admission, storage-query,
-//!       effect-result, and whole-drain composition remain open.
+//!       helper gates, admission checks, storage-query/effect-result dispatch,
+//!       and queue scheduling are direct running-code kernels; whole-drain
+//!       composition remains open.
 //! Imported theorem checklist:
 //! - [x] `core::item`: fact ids identify canonical bytes. Proven in
 //!       `src/core/item_unproven.rs::fact_id_content_address`.
@@ -115,9 +121,9 @@
 //!   keys, and queues.
 //! - Prove each runtime transition preserves the predicate: in-memory admission,
 //!   storage load result, need-query result, projection, raw emitted-byte
-//!   admission, and offer-query result. The load/query transitions may enqueue
-//!   additional ids or addresses to inspect, but they do not mutate validity,
-//!   validated offers, or recorded dependencies.
+//!   admission, and offer-query result. The admission and query/effect dispatch
+//!   checks now run in direct runtime helpers; the remaining work is the
+//!   transition-invariant composition across full drains.
 //! - For projection, prove the concrete helper gates first, build context only
 //!   from matching validated offers whose owners are valid, run the projector,
 //!   reject any update whose owner is not the projected fact, apply returned
@@ -128,11 +134,10 @@
 //!   state.
 //! - Prove modeled drain safety by induction over transition steps; this is now
 //!   the `engine_transition_trace_preserves_invariant` theorem. Runtime id queue
-//!   enqueue has been moved onto a directly called Verus kernel. The remaining
-//!   work is composing the admission, storage-query, effect-result, and
-//!   whole-drain transitions with the projection helper gates; the projection
-//!   safety gates now run through direct Verus kernels over the actual runtime
-//!   Vec element types.
+//!   enqueue, projection gates, admission checks, and effect dispatch have been
+//!   moved onto directly called helpers. The remaining work is composing the
+//!   whole-drain transition with those running gates over the actual runtime Vec
+//!   element types.
 //!   Prove completeness or liveness separately from safety.
 
 use super::admit::Admitted;

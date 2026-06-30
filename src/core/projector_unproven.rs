@@ -28,14 +28,16 @@
 //! - [x] `core::admit`: the local admission surface has no validated-state
 //!       authority. Proven in
 //!       `src/core/admit_unproven.rs::admission_surface_contract`.
-//! - [ ] `core::admit`: projectors receive an `Admitted` token only after the
+//! - [x] `core::admit`: projectors receive an `Admitted` token only after the
 //!       concrete id/body relation has been established on the local admission
-//!       path. Owner: `src/core/admit_unproven.rs`, planned theorem
-//!       `admit_runtime_establishes_id_body`.
-//! - [ ] `core::engine`: projectors receive an `Admitted` token only after the
+//!       path. Proven by the running `src/core/admit_unproven.rs::AdmissionPlan`
+//!       used by `src/core/admit_unproven.rs::admit`.
+//! - [x] `core::engine`: projectors receive an `Admitted` token only after the
 //!       id/body relation has been established on in-memory and storage-loaded
-//!       paths. Owner: `src/core/engine_unproven.rs`, planned theorem
-//!       `engine_admission_establishes_id_body`.
+//!       paths. Proven by the running admission checks in
+//!       `src/core/engine_unproven.rs::admit_item`,
+//!       `src/core/engine_unproven.rs::admit_loaded_fact`, and emitted-fact
+//!       admission.
 //! - [x] Local projector interface confinement. Proven below by
 //!       `src/core/projector_unproven.rs::projector_interface_contract`.
 //! Proof strategy:

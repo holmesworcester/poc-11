@@ -212,7 +212,9 @@ fn proof_plan_records_unproven_to_unsuffixed_migration_and_link_domain_theorem()
         "before any HashMap/view optimization",
         "Runtime id queue scheduling now calls a Verus-verified Vec-backed enqueue kernel",
         "The projection path now also calls Verus-verified kernels for validated-context gating",
-        "whole-drain composition still need the same direct treatment",
+        "Admission now runs through a single `AdmissionPlan`",
+        "Turn dispatch and effect-result dispatch now run through concrete",
+        "Whole-drain composition still needs the same direct treatment",
         "direct runtime proof showing concrete replay state supplies those decoded links",
         "The target composition theorem is",
         "core drain-prefix validated-context provenance",
@@ -640,10 +642,11 @@ fn proof_target_files_have_verus_invariant_checklists() {
         "admission_core` and `admission_surface_contract",
         "Safety: concrete `admit` composes `P::encode -> fact_id ->",
         "P::extract -> insert_asserted/flush_fact -> Admitted` exactly",
-        "current `admission_core` boolean summary does not prove this runtime",
+        "single `AdmissionPlan` for all of those effects",
+        "Runtime `admit` passes `AdmissionPlan::edges()` directly to storage",
         "`src/core/item_unproven.rs::fact_id_content_address`",
         "the selected fact family's concrete encoder",
-        "admission has no validated-state authority",
+        "Tests with a recording `Index` assert",
         "Imported theorem checklist:",
         "Proof strategy:",
     ] {
@@ -743,21 +746,26 @@ fn core_checklists_mark_open_proof_boundaries_explicitly() {
 
     let admit = normalize_whitespace(&source_text(&root.join("src/core/admit_unproven.rs")));
     for required in [
-        "- [ ] Safety: concrete `admit` composes",
-        "current `admission_core` boolean summary does not prove this runtime",
+        "- [x] Safety: concrete `admit` composes",
+        "single `AdmissionPlan` for all of those effects",
+        "Runtime `admit` passes `AdmissionPlan::edges()` directly to storage",
+        "`admit` gates `AdmissionPlan::bytes()`",
+        "AdmissionPlan::bytes()` with `AdmissionPlan::durable()`",
         "admission_surface_contract",
+        "pub fn admission_plan",
         "records_id_computation_step",
         "durable_write_requested",
     ] {
         assert!(
             admit.contains(required),
-            "admission checklist should mark open composition boundary {required:?}"
+            "admission checklist should mark closed running-code boundary {required:?}"
         );
     }
     for forbidden in [
         "admit_establishes_id_body",
         "Safety: the admitted token's id/body relation is derived from",
         "extraction exactness is proved by the fact-family projector",
+        "current `admission_core` boolean summary does not prove this runtime",
     ] {
         assert!(
             !admit.contains(forbidden),
@@ -767,19 +775,25 @@ fn core_checklists_mark_open_proof_boundaries_explicitly() {
 
     let turn = normalize_whitespace(&source_text(&root.join("src/core/turn_unproven.rs")));
     for required in [
-        "- [ ] Safety: concrete `apply_effect` dispatches helper results only",
-        "current `turn_core` boolean summary does not prove that dispatch",
-        "it is not yet a proof of",
-        "concrete `turn`, `apply_effect`, or `drain`",
+        "- [x] Safety: concrete `turn` priority dispatch performs at most one",
+        "Runtime `turn` pops at most one `EngineWork`",
+        "- [x] Safety: concrete `apply_effect` dispatches helper results only",
+        "Runtime `apply_effect` calls `effect_dispatch_core`",
+        "missing loads are ignored",
+        "Prove `drain` next by induction",
     ] {
         assert!(
             turn.contains(required),
-            "turn checklist should mark open runtime dispatch/drain boundary {required:?}"
+            "turn checklist should mark closed dispatch boundary {required:?}"
         );
     }
     assert!(
         !turn.contains("helper results enter the engine only through the engine's"),
         "turn checklist should not claim turn_core proves concrete effect dispatch"
+    );
+    assert!(
+        !turn.contains("current `turn_core` boolean summary does not prove that dispatch"),
+        "turn checklist should not retain stale dispatch gap"
     );
 
     let index = normalize_whitespace(&source_text(&root.join("src/core/index_unproven.rs")));
@@ -811,9 +825,10 @@ fn core_checklists_mark_open_proof_boundaries_explicitly() {
         normalize_whitespace(&source_text(&root.join("src/core/projector_unproven.rs")));
     for required in [
         "does not prove every implementation's canonical codec",
-        "- [ ] `core::admit`: projectors receive an `Admitted` token only after the",
-        "concrete id/body relation has been established",
-        "admit_runtime_establishes_id_body",
+        "- [x] `core::admit`: projectors receive an `Admitted` token only after the",
+        "running `src/core/admit_unproven.rs::AdmissionPlan`",
+        "- [x] `core::engine`: projectors receive an `Admitted` token only after the",
+        "running admission checks",
     ] {
         assert!(
             projector.contains(required),
@@ -823,9 +838,16 @@ fn core_checklists_mark_open_proof_boundaries_explicitly() {
 
     let engine = normalize_whitespace(&source_text(&root.join("src/core/engine_unproven.rs")));
     for required in [
+        "- [x] Safety: every runtime in-memory fact is paired with the id derived from",
+        "storage admission checks `fact_id(bytes) == id`",
+        "- [x] Safety: storage lookup results are discovery hints only",
+        "query results only through",
+        "enqueue helpers",
         "`core::projector`: the generic interface confines projectors",
         "- [ ] Fact-family projector: the selected family supplies its concrete",
         "canonical codec, extraction, durability, projection, and emitted-fact",
+        "whole-drain",
+        "composition remains open",
     ] {
         assert!(
             engine.contains(required),
@@ -839,8 +861,8 @@ fn core_checklists_mark_open_proof_boundaries_explicitly() {
 
     let cli = normalize_whitespace(&source_text(&root.join("src/facts/link/cli_unproven.rs")));
     assert!(
-        cli.contains("- [ ] `core::admit`: concrete CLI admission persists exactly"),
-        "link CLI checklist should mark concrete admission composition as open"
+        cli.contains("- [x] `core::admit`: concrete CLI admission persists exactly"),
+        "link CLI checklist should mark concrete admission composition as done"
     );
 
     let plan = normalize_whitespace(&source_text(&root.join("docs/proof-plan.md")));
@@ -978,8 +1000,10 @@ fn index_effects_admit_verified_kernels_are_running_code() {
     for required in [
         "verus!",
         "pub fn admission_core",
+        "pub fn admission_plan",
+        "pub struct AdmissionPlan",
         "admission_surface_contract",
-        "admission_core(durable)",
+        "admission_core(plan.durable())",
         "records_id_computation_step",
         "admission.durable_write_requested",
     ] {
@@ -1097,6 +1121,11 @@ fn engine_turn_play_proof_status_is_honest() {
     for required in [
         "verus!",
         "pub fn turn_core",
+        "pub fn turn_dispatch_core",
+        "pub fn effect_dispatch_core",
+        "pub enum EngineWork",
+        "pub fn pop_next_work",
+        "pub fn apply_work",
         "turn_surface_contract",
         "effect_payload_core(",
         "index_contract_core()",

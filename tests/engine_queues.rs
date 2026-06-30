@@ -1,3 +1,4 @@
+use linktoy::core::admit::admission_plan;
 use linktoy::core::admit::admit;
 use linktoy::core::admit::Admitted;
 use linktoy::core::effects::{EffectRequest, EffectResult};
@@ -12,6 +13,7 @@ use linktoy::facts::link::{
     fixed_link_content, projected_from_engine, valid_link_key, Link, LinkProjector, LINK,
 };
 use linktoy::helpers::sqlite_unproven::SqliteIndex;
+use std::cell::RefCell;
 
 fn temp_db() -> (tempfile::TempDir, String) {
     let dir = tempfile::tempdir().unwrap();
@@ -83,6 +85,180 @@ fn assert_recorded_dependency(
             .any(|dep| dep.consumer == consumer && dep.provider == provider && dep.addr == addr),
         "missing recorded dependency consumer={consumer:?} provider={provider:?}"
     );
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AdmissionItem {
+    tag: u8,
+    durable: bool,
+}
+
+#[derive(Default)]
+struct AdmissionState;
+
+struct AdmissionProjector;
+
+const ADMISSION_ROLE: Role = Role(40);
+
+impl Projector for AdmissionProjector {
+    type Item = AdmissionItem;
+    type State = AdmissionState;
+    type Update = ();
+
+    fn encode(item: &Self::Item) -> Vec<u8> {
+        vec![0xC0, item.tag, u8::from(item.durable)]
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self::Item, String> {
+        match bytes {
+            [0xC0, tag, durable] if *durable <= 1 => Ok(AdmissionItem {
+                tag: *tag,
+                durable: *durable == 1,
+            }),
+            _ => Err("not an admission item".to_string()),
+        }
+    }
+
+    fn durable(item: &Self::Item) -> bool {
+        item.durable
+    }
+
+    fn extract(item: &Self::Item) -> Vec<Offer<Asserted>> {
+        vec![Offer::offer(
+            ADMISSION_ROLE,
+            Key(fact_id(&Self::encode(item))),
+        )]
+    }
+
+    fn project(_item: &Admitted<Self::Item>, _ctx: Context) -> ProjectOutcome<Self::Update> {
+        ProjectOutcome {
+            validity: Validity::Valid,
+            emitted: vec![],
+            updates: vec![],
+        }
+    }
+
+    fn update_owner(_update: &Self::Update) -> FactId {
+        [0; 32]
+    }
+
+    fn apply_update(_st: &mut Self::State, _update: Self::Update) {}
+}
+
+#[derive(Default)]
+struct RecordingIndex {
+    inserted: RefCell<Vec<InsertedRecord>>,
+    flushed: RefCell<Vec<FlushedRecord>>,
+}
+
+type InsertedRecord = (FactId, Vec<Offer<Asserted>>, u64);
+type FlushedRecord = (FactId, Vec<u8>, u64);
+
+impl Index for RecordingIndex {
+    fn insert_asserted(
+        &self,
+        owner: FactId,
+        edges: &[Offer<Asserted>],
+        ts: u64,
+    ) -> Result<(), String> {
+        self.inserted.borrow_mut().push((owner, edges.to_vec(), ts));
+        Ok(())
+    }
+
+    fn flush_fact(&self, id: FactId, bytes: &[u8], ts: u64) -> Result<(), String> {
+        self.flushed.borrow_mut().push((id, bytes.to_vec(), ts));
+        Ok(())
+    }
+
+    fn load_fact(&self, _id: &FactId) -> Result<Option<Vec<u8>>, String> {
+        Ok(None)
+    }
+
+    fn offers_for_key(
+        &self,
+        _role: Role,
+        _scope: Scope,
+        _key: &Key,
+    ) -> Result<Vec<FactId>, String> {
+        Ok(vec![])
+    }
+
+    fn needs_for_key(&self, _role: Role, _scope: Scope, _key: &Key) -> Result<Vec<FactId>, String> {
+        Ok(vec![])
+    }
+
+    fn window(&self, _n: usize) -> Result<Vec<FactId>, String> {
+        Ok(vec![])
+    }
+
+    fn total_facts(&self) -> Result<usize, String> {
+        Ok(self.flushed.borrow().len())
+    }
+
+    fn total_edges(&self) -> Result<usize, String> {
+        Ok(self
+            .inserted
+            .borrow()
+            .iter()
+            .map(|(_, edges, _)| edges.len())
+            .sum())
+    }
+}
+
+fn assert_asserted_edges_eq(left: &[Offer<Asserted>], right: &[Offer<Asserted>]) {
+    assert_eq!(left.len(), right.len());
+    for (left, right) in left.iter().zip(right.iter()) {
+        assert_eq!(left.kind, right.kind);
+        assert_eq!(left.role, right.role);
+        assert_eq!(left.scope, right.scope);
+        assert_eq!(left.key, right.key);
+        assert_eq!(left.polarity, right.polarity);
+        assert_eq!(left.binding, right.binding);
+    }
+}
+
+#[test]
+fn admit_uses_one_plan_for_returned_token_asserted_edges_and_durable_bytes() {
+    let idx = RecordingIndex::default();
+    let item = AdmissionItem {
+        tag: 7,
+        durable: true,
+    };
+    let plan = admission_plan::<AdmissionProjector>(item.clone());
+
+    let admitted = admit::<AdmissionProjector>(item.clone(), 42, &idx).unwrap();
+
+    assert_eq!(admitted.item(), &item);
+    assert_eq!(admitted.id(), plan.id());
+    let inserted = idx.inserted.borrow();
+    assert_eq!(inserted.len(), 1);
+    assert_eq!(inserted[0].0, plan.id());
+    assert_asserted_edges_eq(&inserted[0].1, plan.edges());
+    assert_eq!(inserted[0].2, 42);
+    assert_eq!(
+        idx.flushed.borrow().as_slice(),
+        &[(plan.id(), plan.bytes().to_vec(), 42)]
+    );
+}
+
+#[test]
+fn admit_skips_durable_write_only_when_plan_is_volatile() {
+    let idx = RecordingIndex::default();
+    let item = AdmissionItem {
+        tag: 8,
+        durable: false,
+    };
+    let plan = admission_plan::<AdmissionProjector>(item.clone());
+
+    let admitted = admit::<AdmissionProjector>(item, 43, &idx).unwrap();
+
+    assert_eq!(admitted.id(), plan.id());
+    let inserted = idx.inserted.borrow();
+    assert_eq!(inserted.len(), 1);
+    assert_eq!(inserted[0].0, plan.id());
+    assert_asserted_edges_eq(&inserted[0].1, plan.edges());
+    assert_eq!(inserted[0].2, 43);
+    assert!(idx.flushed.borrow().is_empty());
 }
 
 #[test]
@@ -599,4 +775,123 @@ fn turn_exposes_load_fact_effect_before_storage_is_interpreted() {
         }
     );
     assert_eq!(engine.validity.get(&root_id), Some(&Validity::Valid));
+}
+
+#[test]
+fn turn_load_requests_take_priority_over_ready_projection() {
+    let local = link("local", None, None);
+    let remote = link("remote", None, None);
+    let remote_id = link_id(&remote);
+    let mut engine = EngineState::<LinkProjector>::new();
+    let local_id = engine.admit_item(local);
+    engine.enqueue_admit(remote_id);
+
+    let first = turn::turn(&mut engine).unwrap();
+
+    assert_eq!(
+        first,
+        TurnOutcome::Effect(EffectRequest::LoadFact(remote_id))
+    );
+    assert_eq!(engine.pending_admit_len(), 0);
+    assert_eq!(
+        engine.pending_project_len(),
+        1,
+        "turn must not also project the already queued local fact"
+    );
+    assert_eq!(engine.validity.get(&local_id), None);
+}
+
+#[test]
+fn turn_need_queries_take_priority_over_projection() {
+    let root_id = [55; 32];
+    let child = link("child", Some(root_id), Some(root_id));
+    let child_id = link_id(&child);
+    let mut engine = EngineState::<LinkProjector>::new();
+    let admitted = engine.admit_item(child);
+    assert_eq!(admitted, child_id);
+
+    let first = turn::turn(&mut engine).unwrap();
+
+    assert_eq!(
+        first,
+        TurnOutcome::Effect(EffectRequest::QueryOfferers(EdgeAddr {
+            role: LINK,
+            scope: Scope::Local,
+            key: valid_link_key(root_id, root_id),
+        }))
+    );
+    assert_eq!(
+        engine.pending_project_len(),
+        1,
+        "turn must not also project while servicing the need query"
+    );
+}
+
+#[test]
+fn apply_effect_missing_fact_does_not_create_validity_or_memory() {
+    let id = [61; 32];
+    let mut engine = EngineState::<LinkProjector>::new();
+
+    turn::apply_effect(&mut engine, EffectResult::FactLoaded { id, bytes: None }).unwrap();
+
+    assert!(!engine.mem.contains(&id));
+    assert_eq!(engine.validity.get(&id), None);
+    assert!(engine.validated().is_empty());
+}
+
+#[test]
+fn apply_effect_rejects_mismatched_fact_bytes_before_indexing() {
+    let root = link("root", None, None);
+    let wrong_id = [62; 32];
+    let mut engine = EngineState::<LinkProjector>::new();
+
+    let err = turn::apply_effect(
+        &mut engine,
+        EffectResult::FactLoaded {
+            id: wrong_id,
+            bytes: Some(LinkProjector::encode(&root)),
+        },
+    )
+    .unwrap_err();
+
+    assert!(err.contains("hash does not match id"));
+    assert!(!engine.mem.contains(&wrong_id));
+    assert_eq!(engine.validity.get(&wrong_id), None);
+    assert!(engine.validated().is_empty());
+}
+
+#[test]
+fn apply_effect_query_results_only_enqueue_candidates() {
+    let offerer = [71; 32];
+    let needer = [72; 32];
+    let addr = EdgeAddr {
+        role: LINK,
+        scope: Scope::Local,
+        key: valid_link_key(offerer, offerer),
+    };
+    let mut engine = EngineState::<LinkProjector>::new();
+
+    turn::apply_effect(
+        &mut engine,
+        EffectResult::OfferersLoaded {
+            addr,
+            ids: vec![offerer],
+        },
+    )
+    .unwrap();
+    assert_eq!(engine.pending_admit_len(), 1);
+    assert_eq!(engine.pending_project_len(), 1);
+    assert!(engine.validated().is_empty());
+
+    turn::apply_effect(
+        &mut engine,
+        EffectResult::NeedersLoaded {
+            addr,
+            ids: vec![needer],
+        },
+    )
+    .unwrap();
+    assert_eq!(engine.pending_admit_len(), 2);
+    assert_eq!(engine.pending_project_len(), 2);
+    assert!(engine.validated().is_empty());
 }

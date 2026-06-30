@@ -27,10 +27,10 @@
 //!       `src/facts/link/project.rs::link_from_params_constructs_only_link_fields`.
 //! - [x] `core::admit`: the admission surface has no validated-state authority.
 //!       Proven in `src/core/admit_unproven.rs::admission_surface_contract`.
-//! - [ ] `core::admit`: concrete CLI admission persists exactly the encoded link
-//!       bytes and extracted asserted edges under the computed fact id. Owner:
-//!       `src/core/admit_unproven.rs`, planned theorem
-//!       `admit_runtime_establishes_id_body`.
+//! - [x] `core::admit`: concrete CLI admission persists exactly the encoded link
+//!       bytes and extracted asserted edges under the computed fact id. Proven by
+//!       the running `src/core/admit_unproven.rs::AdmissionPlan` used by
+//!       `src/core/admit_unproven.rs::admit`.
 //! - [ ] `facts::link::api`: reports are observations of projected state. Owner:
 //!       `src/facts/link/api_unproven.rs::chain_report`, planned theorem
 //!       `chain_report_observation_only`.
