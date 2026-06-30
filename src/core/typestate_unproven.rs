@@ -1,13 +1,13 @@
-//! Typestate markers + the validated-context bus. The dirty `Asserted` layer (the
-//! persisted edge index) vs the clean `Validated` layer (in memory). `Context`
-//! carries only validated offers — the sole inter-projector channel. The validity
-//! distinction lives on [`super::offer::Offer`]; `Context` holds only
-//! owner-bearing `Offer<Validated>`, so a projector physically cannot read
+//! Typestate markers + the validated-context bus. The dirty `Asserted` layer is
+//! the persisted edge index; the clean layer is the in-memory
+//! [`super::offer::ValidatedOffer`] vector. `Context` carries only validated
+//! offers — the sole inter-projector channel. A projector physically cannot read
 //! unvalidated context and can check which fact produced each offer.
 //!
 //! Invariant checklist (Verus):
 //! Owned invariant: validated context representation.
-//! - [x] Safety: `Context` can contain only owner-bearing `Offer<Validated>`.
+//! - [x] Safety: `Context` can contain only owner-bearing `ValidatedOffer`
+//!       entries.
 //!       Verified below in this file.
 //! - [x] Safety: unvalidated persisted edges cannot be placed in `Context`.
 //!       Verified below in this file.
@@ -15,8 +15,10 @@
 //!       owner/role/key match is present; it does not inspect fact bodies or
 //!       storage. Verified below in this file.
 //! Imported theorem checklist:
-//! - [x] `core::offer`: only validated offers have type `Offer<Validated>`.
-//!       Proven in `src/core/offer_unproven.rs::validated_offer_typestate_only`.
+//! - [x] `core::offer`: the clean context item is an owner-bearing
+//!       `ValidatedOffer` with no need direction. Proven in
+//!       `src/core/offer_unproven.rs::validated_offer_typestate_only` and
+//!       `src/core/offer_unproven.rs::validated_offer_core`.
 //! - [x] `core::offer`: owner-sensitive context lookup uses exact role/key
 //!       comparison kernels. Proven in
 //!       `src/core/offer_unproven.rs::match_address_atoms_exact`.
@@ -34,7 +36,7 @@
 //!   that vector, using `core::offer` equality kernels for role/key; storage and
 //!   fact bodies are not available.
 use super::item::FactId;
-use super::offer::{key_eq_core, role_eq_core, Key, Offer, Role};
+use super::offer::{key_eq_core, role_eq_core, Key, Role, ValidatedOffer};
 use vstd::prelude::*;
 
 verus! {
@@ -119,8 +121,6 @@ pub proof fn context_validated_only()
 {
 }
 
-} // verus!
-
 /// The result of validating one item.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Validity {
@@ -128,20 +128,21 @@ pub enum Validity {
     Invalid,
 }
 
+} // verus!
+
 /// Validity markers for [`super::offer::Offer`]. Copy so `Offer<V>` can derive Copy.
 #[derive(Clone, Copy)]
 pub struct Asserted;
 #[derive(Clone, Copy)]
 pub struct Validated;
 
-/// The context handed to `project`: only validated offers. Always validated, so it
-/// is not itself parameterized — the typestate gate lives on `Offer<V>`.
+/// The context handed to `project`: only validated, owner-bearing offers.
 pub struct Context {
-    offers: Vec<Offer<Validated>>,
+    offers: Vec<ValidatedOffer>,
 }
 
 impl Context {
-    pub(in crate::core) fn from(offers: Vec<Offer<Validated>>) -> Self {
+    pub(in crate::core) fn from(offers: Vec<ValidatedOffer>) -> Self {
         let shape = context_shape_core();
         debug_assert!(!shape.accepts_asserted);
         debug_assert!(shape.accepts_validated);
@@ -152,7 +153,7 @@ impl Context {
     pub fn has_offer_from(&self, owner: FactId, role: Role, key: &Key) -> bool {
         self.offers.iter().any(|o| {
             context_lookup_core(
-                o.owner() == owner,
+                o.owner == owner,
                 role_eq_core(o.role, role),
                 key_eq_core(o.key, *key),
             )

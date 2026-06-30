@@ -38,7 +38,7 @@ fn assert_valid(engine: &EngineState<LinkProjector>, id: FactId) {
 }
 
 fn assert_validated_offer_provenance(engine: &EngineState<LinkProjector>) {
-    for vo in &engine.validated {
+    for vo in engine.validated() {
         assert_eq!(
             engine.validity.get(&vo.owner()),
             Some(&Validity::Valid),
@@ -55,7 +55,7 @@ fn assert_projected_link_report(
     ids: &[FactId],
 ) {
     let report = engine
-        .projector_state
+        .projector_state()
         .projected
         .get(&id)
         .unwrap_or_else(|| panic!("missing projected report for {id:?}"));
@@ -79,7 +79,7 @@ fn assert_recorded_dependency(
     };
     assert!(
         engine
-            .dependencies
+            .dependencies()
             .iter()
             .any(|dep| dep.consumer == consumer && dep.provider == provider && dep.addr == addr),
         "missing recorded dependency consumer={consumer:?} provider={provider:?}"
@@ -132,7 +132,7 @@ fn later_in_memory_parent_admission_wakes_stored_child() {
     assert_eq!(engine.mem.len(), 1);
     assert_eq!(engine.validity.get(&child_id), Some(&Validity::Invalid));
     assert!(
-        !engine.projector_state.projected.contains_key(&child_id),
+        !engine.projector_state().projected.contains_key(&child_id),
         "unready facts must not produce projector-owned read-model state"
     );
 
@@ -161,14 +161,14 @@ fn requeueing_valid_fact_does_not_duplicate_validated_offers() {
     engine.enqueue_admit(root_id);
     turn::drain(&mut engine, &idx, 100).unwrap();
     assert_valid(&engine, root_id);
-    assert_eq!(engine.validated.len(), 1);
+    assert_eq!(engine.validated().len(), 1);
 
     engine.enqueue_project(root_id);
     turn::drain(&mut engine, &idx, 100).unwrap();
 
     assert_valid(&engine, root_id);
     assert_eq!(
-        engine.validated.len(),
+        engine.validated().len(),
         1,
         "a validated owner/address should be promoted only once"
     );
@@ -381,8 +381,8 @@ fn unmet_need_is_rejected_before_projector_can_emit_updates_or_promote() {
     turn::drain(&mut engine, &EmptyStorage, 100).unwrap();
 
     assert_eq!(engine.validity.get(&id), Some(&Validity::Invalid));
-    assert_eq!(engine.projector_state.calls, 0);
-    assert!(engine.validated.is_empty());
+    assert_eq!(engine.projector_state().calls, 0);
+    assert!(engine.validated().is_empty());
 }
 
 #[test]
@@ -394,9 +394,9 @@ fn same_key_with_wrong_role_does_not_satisfy_verified_readiness() {
     turn::drain(&mut engine, &EmptyStorage, 100).unwrap();
 
     assert_eq!(engine.validity.get(&provider), Some(&Validity::Valid));
-    assert_eq!(engine.validated.len(), 1);
-    assert_eq!(engine.validated[0].role, GATE_B);
-    assert_eq!(engine.projector_state.calls, 1);
+    assert_eq!(engine.validated().len(), 1);
+    assert_eq!(engine.validated()[0].role, GATE_B);
+    assert_eq!(engine.projector_state().calls, 1);
 
     let needer = engine.admit_item(GateItem::NeedsRoleA {
         key: shared_key,
@@ -405,8 +405,8 @@ fn same_key_with_wrong_role_does_not_satisfy_verified_readiness() {
     turn::drain(&mut engine, &EmptyStorage, 100).unwrap();
 
     assert_eq!(engine.validity.get(&needer), Some(&Validity::Invalid));
-    assert_eq!(engine.projector_state.calls, 1);
-    assert_eq!(engine.validated.len(), 1);
+    assert_eq!(engine.projector_state().calls, 1);
+    assert_eq!(engine.validated().len(), 1);
 }
 
 #[test]
@@ -427,22 +427,25 @@ fn satisfied_needs_are_not_promoted_as_validated_offers() {
     assert_eq!(engine.validity.get(&needer), Some(&Validity::Valid));
     assert!(
         engine
-            .validated
+            .validated()
             .iter()
-            .all(|offer| offer.kind == linktoy::core::offer::EdgeKind::Offer),
-        "engine must never promote asserted needs into validated context"
+            .all(|offer| engine.validity.get(&offer.owner()) == Some(&Validity::Valid)),
+        "validated context entries must have valid owners"
     );
     assert!(
         engine
-            .validated
+            .validated()
             .iter()
             .any(|offer| offer.owner() == needer && offer.role == GATE_A && offer.key == own_offer),
         "valid needer should promote its own asserted offer"
     );
     assert!(
-        !engine.validated.iter().any(|offer| offer.owner() == needer
-            && offer.role == GATE_A
-            && offer.key == needed_key),
+        !engine
+            .validated()
+            .iter()
+            .any(|offer| offer.owner() == needer
+                && offer.role == GATE_A
+                && offer.key == needed_key),
         "validated context must not contain the needer's asserted need"
     );
 }
@@ -493,7 +496,7 @@ fn child_with_wrong_root_domain_does_not_validate() {
     assert_eq!(engine.validity.get(&child_id), Some(&Validity::Invalid));
     assert!(
         !engine
-            .validated
+            .validated()
             .iter()
             .any(|vo| vo.owner() == child_id && vo.key == valid_link_key(child_id, root_b_id)),
         "wrong-root child must not promote its claimed valid_link statement"
@@ -509,7 +512,7 @@ fn invalid_projection_output_does_not_emit_facts() {
     turn::drain(&mut engine, &EmptyStorage, 100).unwrap();
 
     assert_eq!(engine.validity.get(&seed), Some(&Validity::Invalid));
-    assert_eq!(engine.projector_state.calls, 1);
+    assert_eq!(engine.projector_state().calls, 1);
     assert!(engine.mem.contains(&seed));
     assert!(!engine.mem.contains(&emitted));
 }
@@ -579,8 +582,8 @@ fn engine_rejects_projector_update_for_different_fact() {
     let err = turn::drain(&mut engine, &EmptyStorage, 100).unwrap_err();
 
     assert!(err.contains("projector returned state update for a different fact"));
-    assert_eq!(engine.projector_state.applied, 0);
-    assert!(engine.validated.is_empty());
+    assert_eq!(engine.projector_state().applied, 0);
+    assert!(engine.validated().is_empty());
     assert!(!engine.validity.contains_key(&id));
 }
 

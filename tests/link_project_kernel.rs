@@ -318,11 +318,11 @@ fn link_projector_runtime_projection_keeps_state_owned_and_emits_no_facts() {
         "link projection must not emit raw facts"
     );
     assert_eq!(
-        engine.projector_state.seen.get(&root_id),
+        engine.projector_state().seen.get(&root_id),
         Some(&Validity::Valid)
     );
     let projected = engine
-        .projector_state
+        .projector_state()
         .projected
         .get(&root_id)
         .expect("projection should write the root's own read-model entry");

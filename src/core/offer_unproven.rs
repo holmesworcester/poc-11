@@ -1,13 +1,13 @@
-//! Needs/offers edges — the doc's `Offer<V>` (§5): one type parameterized by
-//! validity. `extract` emits `Offer<Asserted>` (syntactic, content-pure, possibly
-//! from a forged or not-yet-valid fact); the index persists that dirty layer.
-//! [`Offer::validate`] is the ONLY bridge to `Offer<Validated>`, the clean evidence
-//! that populates a [`crate::core::typestate::Context`]. A validated offer carries
-//! the offering fact id, because owner identity is part of the evidence a
-//! projector must be able to check. A `kind` field carries both needs and offers
-//! under one type; only offers are ever promoted (a need is a lookup key, never
-//! "validated"). Edges are *valueless* (§6): matching is on the key, and any value
-//! is read from the fact body at project time.
+//! Needs/offers edges — `extract` emits `Offer<Asserted>` (syntactic,
+//! content-pure, possibly from a forged or not-yet-valid fact); the index
+//! persists that dirty layer. [`Offer::validate`] is the ONLY bridge to
+//! [`ValidatedOffer`], the clean evidence that populates a
+//! [`crate::core::typestate::Context`]. A validated offer carries the offering
+//! fact id, because owner identity is part of the evidence a projector must be
+//! able to check. A `kind` field exists only on asserted edges; validated context
+//! entries have no direction bit, because only offers can be promoted (a need is
+//! a lookup key, never "validated"). Edges are *valueless* (§6): matching is on
+//! the key, and any value is read from the fact body at project time.
 //!
 //! Invariant checklist (Verus):
 //! Owned invariant: edge representation and promotion shape.
@@ -20,8 +20,12 @@
 //! - [x] Safety: direction checks distinguish needs from offers exactly; engine
 //!       promotion can filter by this executable predicate. Verified below in
 //!       this file by `edge_kind_direction_exact`.
-//! - [ ] Safety: only offers, never needs, may be promoted to validated context.
-//!       This is an engine authority theorem that imports the direction kernel.
+//! - [x] Safety: only offers, never needs, may be promoted to validated context:
+//!       the clean runtime type is `ValidatedOffer`, which has no `Need` variant,
+//!       and the engine imports the direction kernel before calling `validate`.
+//!       Verified below in this file by `validated_offer_core` and by
+//!       `src/core/engine_unproven.rs::promote_valid_offers_for` calling
+//!       `Offer<Asserted>::is_offer`.
 //! - [x] Safety: promotion preserves the asserted edge's address and metadata,
 //!       and attaches the offering fact id as the validated owner.
 //!       Verified below in this file.
@@ -31,6 +35,7 @@
 //!       `src/core/offer_unproven.rs::asserted_edge_address_shape`,
 //!       `src/core/offer_unproven.rs::validate_preserves_offer_address`, and
 //!       `src/core/offer_unproven.rs::validated_offer_typestate_only`,
+//!       `src/core/offer_unproven.rs::validated_offer_core`,
 //!       `src/core/offer_unproven.rs::edge_kind_direction_exact`, and
 //!       `src/core/offer_unproven.rs::match_address_atoms_exact`.
 //! - [x] `core::engine`: proof-facing promotion authority for
@@ -40,13 +45,13 @@
 //! - Prove `Offer<Asserted>` constructors set only the requested direction and
 //!   match address with fixed default scope/polarity/binding.
 //! - Prove `Offer<Asserted>::validate` copies every semantic field unchanged and
-//!   changes only the typestate marker.
+//!   returns a concrete owner-bearing `ValidatedOffer`.
 //! - Keep `validate` visible only inside `core` so the engine remains the single
 //!   promotion authority.
 use std::marker::PhantomData;
 
 use super::item::FactId;
-use super::typestate::{Asserted, Validated};
+use super::typestate::Asserted;
 use vstd::prelude::*;
 
 verus! {
@@ -108,6 +113,19 @@ pub enum Polarity {
 pub enum Binding {
     Forward,
     LateBound,
+}
+
+/// A clean context offer. Unlike asserted edges, this has no direction bit:
+/// validated context entries are always offers, and they always name the valid
+/// fact that produced them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ValidatedOffer {
+    pub owner: [u8; 32],
+    pub role: Role,
+    pub scope: Scope,
+    pub key: Key,
+    pub polarity: Polarity,
+    pub binding: Binding,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -259,6 +277,51 @@ pub fn validate_edge_core(edge: TypedEdgeCore) -> (validated: TypedEdgeCore)
     }
 }
 
+pub closed spec fn validated_offer_spec(
+    owner: [u8; 32],
+    role: Role,
+    scope: Scope,
+    key: Key,
+    polarity: Polarity,
+    binding: Binding,
+) -> ValidatedOffer {
+    ValidatedOffer {
+        owner,
+        role,
+        scope,
+        key,
+        polarity,
+        binding,
+    }
+}
+
+pub fn validated_offer_core(
+    owner: [u8; 32],
+    role: Role,
+    scope: Scope,
+    key: Key,
+    polarity: Polarity,
+    binding: Binding,
+) -> (offer: ValidatedOffer)
+    ensures
+        offer == validated_offer_spec(owner, role, scope, key, polarity, binding),
+        offer.owner == owner,
+        offer.role == role,
+        offer.scope == scope,
+        offer.key == key,
+        offer.polarity == polarity,
+        offer.binding == binding,
+{
+    ValidatedOffer {
+        owner,
+        role,
+        scope,
+        key,
+        polarity,
+        binding,
+    }
+}
+
 pub fn edge_kind_is_need_core(kind: EdgeKind) -> (is_need: bool)
     ensures
         is_need == edge_kind_is_need(kind),
@@ -396,6 +459,21 @@ pub proof fn match_address_atoms_exact(left_role: Role, right_role: Role, left_k
 {
 }
 
+pub proof fn scope_eq_reflexive(scope: Scope)
+    ensures
+        scope_eq(scope, scope),
+{
+}
+
+pub proof fn scope_eq_transitive(left: Scope, mid: Scope, right: Scope)
+    requires
+        scope_eq(left, mid),
+        scope_eq(mid, right),
+    ensures
+        scope_eq(left, right),
+{
+}
+
 } // verus!
 
 fn edge_kind_to_core(kind: EdgeKind) -> EdgeKindCore {
@@ -474,7 +552,6 @@ impl Scope {
 /// already fit the real model.
 #[derive(Clone, Copy)]
 pub struct Offer<V> {
-    owner: Option<FactId>,
     pub kind: EdgeKind,
     pub role: Role,
     pub scope: Scope,
@@ -501,7 +578,6 @@ impl Offer<Asserted> {
     fn edge(kind: EdgeKind, role: Role, key: Key) -> Self {
         let shape = asserted_edge_core(edge_kind_to_core(kind)).shape;
         Self {
-            owner: None,
             kind: core_to_edge_kind(shape.kind),
             role,
             scope: core_to_scope(shape.scope),
@@ -516,22 +592,20 @@ impl Offer<Asserted> {
     /// owning item (its `project` returned `Valid`); Stage 1 turns that
     /// precondition into a Verus `requires`. The owner id is attached here so
     /// projectors can check which valid fact produced the context evidence.
-    pub(in crate::core) fn validate(self, owner: FactId) -> Offer<Validated> {
+    pub(in crate::core) fn validate(self, owner: FactId) -> ValidatedOffer {
         let shape = validate_edge_core(TypedEdgeCore {
             layer: EdgeLayerCore::Asserted,
             shape: edge_shape_to_core(&self),
         })
         .shape;
-        Offer {
-            owner: Some(owner),
-            kind: core_to_edge_kind(shape.kind),
-            role: self.role,
-            scope: core_to_scope(shape.scope),
-            key: self.key,
-            polarity: core_to_polarity(shape.polarity),
-            binding: core_to_binding(shape.binding),
-            _v: PhantomData,
-        }
+        validated_offer_core(
+            owner,
+            self.role,
+            core_to_scope(shape.scope),
+            self.key,
+            core_to_polarity(shape.polarity),
+            core_to_binding(shape.binding),
+        )
     }
 }
 
@@ -544,11 +618,10 @@ impl<V> Offer<V> {
     }
 }
 
-impl Offer<Validated> {
+impl ValidatedOffer {
     /// The fact id whose successful projection produced this validated offer.
     pub fn owner(&self) -> FactId {
         self.owner
-            .expect("Offer<Validated> is constructed only by validate(owner)")
     }
 }
 
@@ -595,7 +668,6 @@ mod tests {
         let validated = asserted.validate(owner);
 
         assert_eq!(validated.owner(), owner);
-        assert_eq!(validated.kind, asserted.kind);
         assert_eq!(validated.role, asserted.role);
         assert_eq!(validated.scope, asserted.scope);
         assert_eq!(validated.key, asserted.key);

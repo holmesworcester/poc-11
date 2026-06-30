@@ -8,7 +8,7 @@
 //!   data.
 //! - Forbidden here: fact construction, admission, storage writes, direct projector
 //!   execution, direct persisted-byte chain walking, creation of `Validity`,
-//!   creation of `Context`, and creation of `Offer<Validated>`.
+//!   creation of `Context`, and creation of `ValidatedOffer`.
 //! - Report fields are observations. They are not proof witnesses and must not be
 //!   used as inputs to core validity or link projection theorems.
 //!
@@ -73,7 +73,7 @@ pub fn chain_report(idx: &dyn Index, head: FactId) -> Result<Report, String> {
             ids: vec![],
         });
     };
-    let Some(projected) = replay.engine.projector_state.projected.get(&head) else {
+    let Some(projected) = replay.engine.projector_state().projected.get(&head) else {
         return Ok(Report {
             present: true,
             complete: false,

@@ -212,9 +212,10 @@ fn project(item: &Item, ctx: Context<Validated>, state: &State) -> ProjectOutcom
 validity:
 
 ```rust
-struct Offer<V> { /* role, scope, key, value */ }
-fn validate(owner: FactId, o: Offer<Asserted>, /* proof */) -> Option<Offer<Validated>>;
-fn use_in_state(o: Offer<Validated>);   // Asserted won't compile here
+struct Offer<Asserted> { /* direction, role, scope, key */ }
+struct ValidatedOffer { owner: FactId, /* role, scope, key */ }
+fn validate(owner: FactId, o: Offer<Asserted>, /* proof */) -> Option<ValidatedOffer>;
+fn use_in_state(o: ValidatedOffer);   // Asserted won't compile here
 ```
 
 The index is the `Asserted` (dirty) layer — it holds edges from facts that may be
