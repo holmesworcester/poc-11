@@ -180,7 +180,7 @@ halves:
 
 ```rust
 fn extract(item: &Item) -> Vec<Edge>                         // syntactic, context-free
-fn project(item: &Item, ctx: Context<Validated>, state: &State) -> ProjectOutcome<Update>
+fn project(item: &Item, ctx: Context<Validated>) -> ProjectOutcome<Update>
 ```
 
 - **`extract` is context-free by signature.** It produces the syntactic edges
@@ -212,9 +212,10 @@ fn project(item: &Item, ctx: Context<Validated>, state: &State) -> ProjectOutcom
 validity:
 
 ```rust
-struct Offer<V> { /* role, scope, key, value */ }
-fn validate(o: Offer<Asserted>, /* proof */) -> Option<Offer<Validated>>;
-fn use_in_state(o: Offer<Validated>);   // Asserted won't compile here
+struct Offer<Asserted> { /* direction, role, scope, key */ }
+struct ValidatedOffer { owner: FactId, /* role, scope, key */ }
+fn validate(owner: FactId, o: Offer<Asserted>, /* proof */) -> Option<ValidatedOffer>;
+fn use_in_state(o: ValidatedOffer);   // Asserted won't compile here
 ```
 
 The index is the `Asserted` (dirty) layer — it holds edges from facts that may be
@@ -397,8 +398,8 @@ another name) purely to avoid native-stack overflow.
 
 Confinement is the parameter list — a projector acts only on what it is handed, so its
 signature is its sandbox. One projector is one private read-model plus two halves
-(refining the `(State, Effects)` sketch above: projection reads its own state
-immutably and returns inert, owner-scoped update records; the engine is the only
+(refining the `(State, Effects)` sketch above: projection does not receive its
+own state and returns inert, owner-scoped update records; the engine is the only
 code path that applies those updates. The effect channel collapses to emitted facts,
 since I/O moves to workers).
 
@@ -412,26 +413,21 @@ trait Projector {
     // item's own bytes. Purity is the absence of parameters, not an audit.
     fn extract(item: &Self::Item) -> Vec<Edge>;
 
-    // Pass 2: immutable read of its OWN state; reads others only through
-    // validated offers. Output is facts + owner-scoped own-state updates — no I/O,
-    // no clock, no foreign state.
-    fn project(
-        item: &Admitted<Self::Item>,
-        ctx: Context<Validated>,
-        st: &Self::State,
-    ) -> ProjectOutcome<Self::Update>;
+    // Pass 2: reads only admitted item data and validated offers. Output is facts
+    // + owner-scoped own-state updates — no I/O, no clock, no state handle.
+    fn project(item: &Admitted<Self::Item>, ctx: Context<Validated>) -> ProjectOutcome<Self::Update>;
 
     fn update_owner(update: &Self::Update) -> FactId;
     fn apply_update(st: &mut Self::State, update: Self::Update);
 }
 ```
 
-- **Private state, offers-only bus.** A projector can read only its own state and
-  returns inert updates instead of receiving a mutable state handle. The engine rejects
-  updates whose owner id is not the fact currently being projected, then applies the
-  family-local update function. The consequence: projectors never read each other's
-  state — only the **offers a projector publishes**. The validated-offer index is the
-  entire inter-projector channel.
+- **Private state, offers-only bus.** A projector can update only its own state
+  through engine-gated inert updates; it does not receive a state handle during
+  projection. The engine rejects updates whose owner id is not the fact currently
+  being projected, then applies the family-local update function. The consequence:
+  projectors never read each other's state — only the **offers a projector
+  publishes**. The validated-offer index is the entire inter-projector channel.
 - **`Asserted` vs `Validated` (your "adds to valid needs/offers", made precise).**
   `extract`'s edges land **`Asserted`** — that is what persist writes to the index
   (§4). They promote to **`Validated`** only when `project` validates the item in Pass

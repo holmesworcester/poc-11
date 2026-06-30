@@ -10,7 +10,7 @@
 //!       at the requested direction and match address.
 //!       Verified below as the abstract lookup contract.
 //! - [x] Safety: stored asserted edges remain discovery hints; storage never
-//!       creates `Validity`, `Context`, or `Offer<Validated>`. Verified below by
+//!       creates `Validity`, `Context`, or `ValidatedOffer`. Verified below by
 //!       `index_asserted_only` and `index_lookup_discovery_only`.
 //! - [x] Safety: window selection is only a replay seed choice; validity cannot
 //!       depend on recency, ordering, or inclusion in the window.

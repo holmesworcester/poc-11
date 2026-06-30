@@ -28,15 +28,17 @@ the `_unproven` file until the whole file can be renamed.
 - `src/facts/link/project.rs` contains link codec, extraction, and
   projection together because versioned byte interpretation is part of fact
   meaning. It also owns deterministic typed construction from explicit command
-  parameters. Its stylized link invariants, including proof-facing
+  parameters. Its stylized link invariants, including Verus-visible
   supplied-chain preservation with core/replay provenance and link-owned
   derivable-chain transitive validity over decoded link facts, are covered by
   Verus kernels in the running file. The engine runtime has been simplified to
-  Vec-backed state so the next proof step can target running transitions
-  directly, before any HashMap/view optimization. Runtime id queue scheduling
-  now calls a Verus-verified Vec-backed enqueue kernel; projection, promotion,
-  dependency recording, and effect-result transitions still need the same
-  treatment.
+  Vec-backed state so proofs target running transitions directly, before any
+  HashMap/view optimization. Runtime id queue scheduling now calls a
+  Verus-verified Vec-backed enqueue kernel. The projection path now also calls
+  Verus-verified kernels for validated-context gating, same-owner projector
+  updates, promotion-key dedupe, and dependency recording. Admission,
+  storage-query/effect-result transitions, and whole-drain composition still
+  need the same direct treatment.
 - `src/facts/link/api_unproven.rs` contains storage-backed report helpers.
 - `src/facts/link/cli_unproven.rs` contains unproven app admission and formatting.
 - `src/helpers/*_unproven.rs` contains narrow trusted boundaries for crypto/hex,
@@ -57,7 +59,7 @@ targets, not staging files:
 - `src/facts/link/project.rs`: proved link fact-family module for the stylized
   model: canonical encode/decode shape, deterministic typed construction from
   explicit parameters, extraction, projection validity, emitted facts,
-  projector-owned state, supplied-chain preservation with the proof-facing
+  projector-owned state, supplied-chain preservation with the Verus-visible
   core/replay transition theorem, and link-owned derivable-chain transitivity.
 - `src/helpers/*_unproven.rs`: narrow trusted adapters for crypto assumptions,
   SQLite, TCP sockets, filesystem, clocks, and similar external APIs.
@@ -87,10 +89,10 @@ Core proofs are about all possible fact families routed through the engine:
   promotion uniqueness for any allowed modeled transition prefix. Runtime
   `EngineState` records dependency edges when a valid projection consumes
   validated context and now uses Vec-backed stores/queues to match the proof
-  shape. Runtime id queue scheduling is already backed by a directly called
-  Verus kernel. The remaining core proof is to move projection, promotion,
-  dependency recording, and effect-result transition theorems onto running
-  Vec-backed helpers directly.
+  shape. Runtime id queue scheduling and the concrete projection helper gates
+  are already backed by directly called Verus kernels. The remaining core proof
+  is to compose admission, storage-query/effect-result, turn, and drain
+  transition theorems with those running Vec-backed helpers.
 - Route dispatch is sound: decoded family tags select the right family projector,
   and malformed or unknown facts do not become valid.
 
@@ -99,13 +101,13 @@ Current link proof kernels live beside the running implementation in
 and ancestry mean:
 
 - Link bytes should decode canonically into the link semantic shape. The current
-  Verus model proves the proof-facing canonical byte sequence, accepted fixed
-  layout shape, semantic flag/root relations, executable encode-byte
-  construction, executable decode-header acceptance with a fixed content offset,
-  and malformed tag/flag/length rejection. Runtime tests cover exact
-  fixed-width byte round trips and noncanonical absent-id padding rejection.
+  Verus kernels prove the canonical byte sequence, accepted fixed layout shape,
+  semantic flag/root relations, executable encode-byte construction,
+  executable decode-header acceptance with a fixed content offset, and malformed
+  tag/flag/length rejection. Runtime tests cover exact fixed-width byte round
+  trips and noncanonical absent-id padding rejection.
 - `link_id(link) == fact_id(encode(link))` is the runtime definition today; the
-  runtime encoder delegates to the executable proof-facing byte builder.
+  runtime encoder delegates to the executable Verus-visible byte builder.
 - Extraction emits exactly the self-offer for `valid_link(self_id, root_id)` and,
   for a child, exactly the parent need for `valid_link(prev, root_id)`.
 - Malformed `prev`/`root` combinations emit no edges and cannot validate.
@@ -115,23 +117,25 @@ and ancestry mean:
   as `valid_link(self_id, self_id)`. A child link is valid only when validated
   context contains `valid_link(parent_id, claimed_root_id)`.
 - The link projector proves any valid projection statement is for its own fact id
-  and semantic root, and imports the core engine theorem that every proof-facing
+  and semantic root, and imports the core engine theorem that every Verus-visible
   validated offer has a valid owner and matching asserted offer.
-- Link read-model state is updated by `LinkProjector::project` for each projected
-  fact; reports observe that state after replay rather than walking persisted
-  bytes on demand. The current Verus projected-chain-entry kernel covers scalar
-  shape (`root`, `depth`, `length`, modeled id count, and head id) and exact
-  proof-facing id-vector construction (`[self]` or `parent.ids + [self]`).
+- Link projection returns an inert owner-scoped `LinkUpdate`; the engine applies
+  it through `LinkProjector::apply_update` only after the owner gate accepts the
+  update for the projected fact. Reports observe that read-model state after
+  replay rather than walking persisted bytes on demand. The current Verus
+  projected-chain-entry kernel covers scalar shape (`root`, `depth`, `length`,
+  modeled id count, and head id) and exact Verus-visible id-vector construction
+  (`[self]` or `parent.ids + [self]`).
 - Link projection emits no new facts unless a later model intentionally adds
   emitted facts.
-- Current link ancestry is same-root preserving over a concrete proof-facing
+- Current link ancestry is same-root preserving over a concrete Verus-visible
   sequence: a root starts its own chain, a valid child names the previous head
   and preserves the root/domain id, and the replay trace theorem preserves the
   engine invariant needed by that supplied chain. The link file also proves that
   a supplied same-root chain with recorded core child-parent dependencies has
   only valid link ids and validated same-root parent offers.
-- The stronger link-owned theorem models a decoded-link world and proves by
-  induction that any link derivable through its own `prev/root` fields and
+- The stronger link-owned theorem runs over explicit decoded-link inputs and
+  proves by induction that any link derivable through its own `prev/root` fields and
   core-recorded dependencies has a transitively valid same-root ancestry to its
   anchor. This still depends on the core proof target being moved from the
   abstract transition helpers onto the running Vec-backed engine transitions.
@@ -176,7 +180,7 @@ as if it were their own.
 | --- | --- |
 | `core::item` | Fact-id meaning and crypto assumptions for content-addressed canonical bytes. |
 | `core::projector` | Generic fact-family interface contract: canonical codec, content-pure extraction/durability, confined projection. |
-| `facts::link::project` | Link-family implementation of the projector contract, local codec/extraction/projection kernels, projector-owned read-model state, proof-facing supplied-chain preservation, and derivable same-root transitivity for the stylized link model. |
+| `facts::link::project` | Link-family implementation of the projector contract, local codec/extraction/projection kernels, projector-owned read-model state, Verus-visible supplied-chain preservation, and derivable same-root transitivity for the stylized link model. |
 | `core::offer` | Edge representation and the asserted-to-validated promotion shape. |
 | `core::typestate` | Proof-backed `Context` representation and exact validated-offer lookup shape. |
 | `core::admit` | New/local fact admission creates only asserted state; admission never creates validity. |
@@ -303,10 +307,10 @@ fact families.
    validated state.
 9. **Composition proof.** Instantiate the core transitive-validity theorem with
    the link projection contract. The current link proof proves the induction
-   over decoded links and `prev/root` dependencies; the remaining work is the
-   direct runtime proof showing concrete replay state supplies that decoded-link
-   world and recorded dependency relation for every projected link. Make no
-   uniqueness claim about anchors.
+   over explicit decoded-link inputs and `prev/root` dependencies; the remaining
+   work is the direct runtime proof showing concrete replay state supplies those
+   decoded links and recorded dependency relation for every projected link. Make
+   no uniqueness claim about anchors.
 10. **Rename only when complete.** A file loses `_unproven` only after its
    invariant-bearing behavior is covered by Verus-verified executable code and
    realistic Rust tests. Until then, keep the `_unproven` label.

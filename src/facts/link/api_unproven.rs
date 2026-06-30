@@ -8,7 +8,7 @@
 //!   data.
 //! - Forbidden here: fact construction, admission, storage writes, direct projector
 //!   execution, direct persisted-byte chain walking, creation of `Validity`,
-//!   creation of `Context`, and creation of `Offer<Validated>`.
+//!   creation of `Context`, and creation of `ValidatedOffer`.
 //! - Report fields are observations. They are not proof witnesses and must not be
 //!   used as inputs to core validity or link projection theorems.
 //!
@@ -43,12 +43,13 @@
 //!   valid and the projector-maintained report is complete.
 //! - Prove report fields are returned as display/report data and never fed back
 //!   into core projection.
+use crate::core::engine::EngineState;
 use crate::core::index::Index;
 use crate::core::item::FactId;
 use crate::core::play::Replay;
 use crate::core::typestate::Validity;
 
-use super::project::LinkProjector;
+use super::project::{LinkProjector, ProjectedLink};
 
 /// A user-facing view of the projected chain ending at `head`.
 pub struct Report {
@@ -59,6 +60,13 @@ pub struct Report {
     pub length: u64,
     /// root..head order (the present contiguous run from head).
     pub ids: Vec<FactId>,
+}
+
+pub fn projected_from_engine(
+    engine: &EngineState<LinkProjector>,
+    id: FactId,
+) -> Option<ProjectedLink> {
+    engine.projector_state().projected.get(&id).cloned()
 }
 
 pub fn chain_report(idx: &dyn Index, head: FactId) -> Result<Report, String> {
@@ -73,7 +81,7 @@ pub fn chain_report(idx: &dyn Index, head: FactId) -> Result<Report, String> {
             ids: vec![],
         });
     };
-    let Some(projected) = replay.engine.projector_state.projected.get(&head) else {
+    let Some(projected) = projected_from_engine(&replay.engine, head) else {
         return Ok(Report {
             present: true,
             complete: false,
@@ -90,6 +98,6 @@ pub fn chain_report(idx: &dyn Index, head: FactId) -> Result<Report, String> {
         root: projected.root,
         depth: projected.depth,
         length: projected.length,
-        ids: projected.ids.clone(),
+        ids: projected.ids,
     })
 }

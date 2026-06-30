@@ -23,13 +23,15 @@ Full staged build plan: `~/.claude/plans/imperative-hugging-tome.md`.
   **need→offer** pull (a bounded seed drags in its dependency closure); `wake(arrived)`
   does the forward **offer→need** cascade (a newly-available fact re-derives everyone
   who needs it, one hop per level — the §3 wavefront).
-- **Typestate**: one `Offer<V>`. `extract` emits `Offer<Asserted>` (persisted);
-  `Offer::validate` — the only bridge — promotes it to `Offer<Validated>` when
-  `project` validates the item; `Context` carries only validated offers.
+- **Typestate**: one asserted edge type, `Offer<Asserted>`, plus the clean
+  owner-bearing `ValidatedOffer`. `extract` emits `Offer<Asserted>` (persisted);
+  `Offer::validate` — the only bridge — promotes an asserted offer to a
+  `ValidatedOffer` only after `project` validates the owner item; `Context`
+  carries only validated offers.
   `Admitted<I>`'s only constructor is `admit`, so extract-before-project is a compile
   error. **Projectors get no storage/IO handle.**
-- **One fact**: the current starter is
-  `link { prev: Option<FactId>, root: Option<FactId> }` -> a chain
+- **One fact**: the current starter is fixed-width
+  `link { prev: Option<FactId>, root: Option<FactId>, content: [u8; 40] }` -> a chain
   `link0 <- link1 <- ...`; `prev=None, root=None` is an anchor root for that
   component, not a unique global root. Children carry the root/domain they claim,
   and projection validates them only against a parent statement in that same

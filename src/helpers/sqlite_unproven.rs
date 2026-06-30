@@ -22,7 +22,7 @@ CREATE INDEX IF NOT EXISTS facts_by_ts ON facts (ts, id);
 CREATE TABLE IF NOT EXISTS edges (
     owner    BLOB    NOT NULL,
     kind     INTEGER NOT NULL,          -- 0 = need, 1 = offer
-    role     TEXT    NOT NULL,
+    role     INTEGER NOT NULL,
     scope    TEXT    NOT NULL,
     mkey     BLOB    NOT NULL,          -- match address (= a FactId for links)
     polarity INTEGER NOT NULL,
@@ -82,9 +82,10 @@ impl SqliteIndex {
             )
             .map_err(stringify)?;
         let rows = stmt
-            .query_map(params![role.0, scope.as_str(), &key.0[..], kind], |r| {
-                r.get::<_, Vec<u8>>(0)
-            })
+            .query_map(
+                params![role.0 as i64, scope.as_str(), &key.0[..], kind],
+                |r| r.get::<_, Vec<u8>>(0),
+            )
             .map_err(stringify)?;
         let mut out = vec![];
         for row in rows {
@@ -126,7 +127,7 @@ impl Index for SqliteIndex {
                     params![
                         &owner[..],
                         kind_code(e.kind),
-                        e.role.0,
+                        e.role.0 as i64,
                         e.scope.as_str(),
                         &e.key.0[..],
                         e.polarity as i64,

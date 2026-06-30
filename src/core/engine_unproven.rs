@@ -19,18 +19,28 @@
 //!       `Admitted` token.
 //! - [ ] Safety: storage lookup results are discovery hints only; they cannot
 //!       mark a fact valid or promote an offer.
-//! - [ ] Safety: a projector is called only after every asserted need has a
-//!       matching validated offer; it receives only validated offers whose
-//!       addresses match needs asserted by the fact being projected.
+//! - [x] Safety: the concrete projection path checks readiness and context
+//!       collection through the actual Vec-backed validity and validated-offer
+//!       entries: a context offer is admitted to `Context` only when its owner is
+//!       valid and its `(role, scope, key)` address matches an asserted need
+//!       address. Verified below by `runtime_validity_contains_valid_core`,
+//!       `runtime_validated_offer_matches_addr_core`, and
+//!       `runtime_context_offer_allowed_core`, which `project_one` calls through
+//!       `needs_satisfied` and `collect`.
 //! - [x] Safety: abstract transition helper coverage: every modeled validated
 //!       offer is owned by a fact already projected valid and was asserted by
 //!       that same owner. Verified below by
 //!       `engine_transition_trace_preserves_invariant`. This does not complete
 //!       the runtime transition proof.
-//! - [ ] Safety: family-private projector state is not authority: a projector may
-//!       return state updates only for the fact being projected, and the engine
-//!       promotes offers and emitted facts only after readiness and projector
-//!       validity are both established.
+//! - [x] Safety: family-private projector state is not authority: external code
+//!       can read but not mutate engine-held projector state, validated context,
+//!       or recorded dependencies; projector updates are applied only when
+//!       `P::update_owner(update)` equals the projected fact, and asserted offers
+//!       are promoted only on the post-`Valid` path. Verified below by
+//!       `runtime_projector_update_owner_gate_core`,
+//!       `runtime_promote_offer_key_core`, the absence of any projector-state
+//!       argument to `P::project`, the crate-private `projector_state` accessor,
+//!       and the read-only public `validated` and `dependencies` accessors.
 //! - [x] Safety: abstract transition helper coverage: one owner contributes at
 //!       most one modeled validated offer for a given match address. Verified
 //!       below by `engine_transition_trace_preserves_invariant`. This does not
@@ -55,17 +65,38 @@
 //!       Runtime `enqueue_admit` and `enqueue_project` call this kernel directly.
 //!       Verified below by `runtime_fact_id_eq_core`,
 //!       `runtime_queue_contains_id`, and `runtime_enqueue_id_core`.
+//! - [x] Safety: runtime address matching for readiness checks, validated-context
+//!       collection, dependency recording, promotion dedupe, and wake-query
+//!       dedupe uses the Verus-verified `(role, scope, key)` equality gate over
+//!       the actual `EdgeAddr` type. Verified below by
+//!       `runtime_edge_addr_eq_core` and `runtime_edge_addr_match_is_exact`.
+//! - [x] Safety: runtime projector state updates are applied only when
+//!       `P::update_owner(update)` bytewise equals the currently projected fact.
+//!       Verified below by `runtime_projector_update_owner_gate_core`.
+//! - [x] Safety: runtime dependency recording over the actual
+//!       `Vec<RecordedDependency>` records only consumer/provider/address triples
+//!       whose consumer is valid, whose provider is valid, and whose provider has
+//!       a matching validated offer in the actual `Vec<ValidatedOffer>`. Verified
+//!       below by `runtime_record_dependency_core`,
+//!       `runtime_dependency_provenance`, and
+//!       `runtime_dependency_has_valid_provider`.
 //! - [ ] Safety: the concrete runtime `EngineState` Vec-backed implementation
 //!       is the proof target for the transition invariant, without an
-//!       unproved HashMap/HashSet/VecDeque refinement layer.
+//!       unproved HashMap/HashSet/VecDeque refinement layer. The projection
+//!       helper gates are direct running-code kernels; admission, storage-query,
+//!       effect-result, and whole-drain composition remain open.
 //! Imported theorem checklist:
 //! - [x] `core::item`: fact ids identify canonical bytes. Proven in
 //!       `src/core/item_unproven.rs::fact_id_content_address`.
 //! - [x] `core::offer`: asserted-to-validated promotion preserves edge address
-//!       and metadata. Proven in
-//!       `src/core/offer_unproven.rs::validate_preserves_offer_address`.
-//! - [x] `core::typestate`: `Context` contains only validated offers and exact
-//!       match lookup has no storage/body access. Proven in
+//!       and metadata, edge-direction checks are exact, and match-address atoms
+//!       compare only role/scope/key. Proven in
+//!       `src/core/offer_unproven.rs::validate_preserves_offer_address`,
+//!       `src/core/offer_unproven.rs::edge_kind_direction_exact`, and
+//!       `src/core/offer_unproven.rs::match_address_atoms_exact`.
+//! - [x] `core::typestate`: `Context` contains only owner-bearing validated
+//!       offers, and owner-sensitive exact match lookup has no storage/body
+//!       access. Proven in
 //!       `src/core/typestate.rs::context_validated_only` and
 //!       `src/core/typestate.rs::context_lookup_exact`.
 //! - [x] Local engine promotion/context gate shape. Proven below by
@@ -84,27 +115,29 @@
 //!   admission, and offer-query result. The load/query transitions may enqueue
 //!   additional ids or addresses to inspect, but they do not mutate validity,
 //!   validated offers, or recorded dependencies.
-//! - For projection, prove readiness first, build context only from matching
-//!   validated offers, run the projector, reject any update whose owner is not the
-//!   projected fact, apply returned family-private updates through
-//!   `P::apply_update`, and promote asserted offers only when projector validity
-//!   is `Valid`.
+//! - For projection, prove the concrete helper gates first, build context only
+//!   from matching validated offers whose owners are valid, run the projector,
+//!   reject any update whose owner is not the projected fact, apply returned
+//!   family-private updates through `P::apply_update`, and promote asserted
+//!   offers only when projector validity is `Valid`.
 //! - For dependency recording, prove every recorded consumer/provider pair is
 //!   already valid and that the provider's offer was validated in the running
 //!   state.
 //! - Prove modeled drain safety by induction over transition steps; this is now
 //!   the `engine_transition_trace_preserves_invariant` theorem. Runtime id queue
 //!   enqueue has been moved onto a directly called Verus kernel. The remaining
-//!   work is moving projection, promotion, dependency recording, and effect
-//!   result transitions onto Vec-backed runtime transition helpers directly.
+//!   work is composing the admission, storage-query, effect-result, and
+//!   whole-drain transitions with the projection helper gates; the projection
+//!   safety gates now run through direct Verus kernels over the actual runtime
+//!   Vec element types.
 //!   Prove completeness or liveness separately from safety.
 
 use super::admit::Admitted;
 use super::index::Index;
 use super::item::{fact_id, FactId};
-use super::offer::{Key, Offer, Role, Scope};
-use super::projector::{projector_interface_core, Projector};
-use super::typestate::{Asserted, Context, Validated, Validity};
+use super::offer::{Offer, ValidatedOffer};
+use super::projector::{projector_interface_core, ProjectOutcome, Projector};
+use super::typestate::{Asserted, Context, Validity};
 use vstd::prelude::*;
 
 verus! {
@@ -613,6 +646,45 @@ pub proof fn index_asserted_edge_preserves_invariant(state: EngineStateCore, edg
             edge,
         );
     }
+    assert forall |i: int| 0 <= i < state.dependencies.len() implies
+        contains_id(
+            state_index_asserted_edge(state, edge).valid,
+            #[trigger] state_index_asserted_edge(state, edge).dependencies[i].consumer,
+        )
+            && contains_id(
+                state_index_asserted_edge(state, edge).valid,
+                state_index_asserted_edge(state, edge).dependencies[i].provider,
+            )
+            && validated_offer_for(
+                state_index_asserted_edge(state, edge).validated,
+                state_index_asserted_edge(state, edge).dependencies[i].provider,
+                state_index_asserted_edge(state, edge).dependencies[i].addr,
+            )
+    by {
+        assert(state_index_asserted_edge(state, edge).dependencies[i] == state.dependencies[i]);
+        assert(contains_id(state.valid, state.dependencies[i].consumer));
+        assert(contains_id(state.valid, state.dependencies[i].provider));
+        assert(validated_offer_for(
+            state.validated,
+            state.dependencies[i].provider,
+            state.dependencies[i].addr,
+        ));
+    }
+    assert forall |i: int, j: int|
+        0 <= i < state_index_asserted_edge(state, edge).validated.len()
+            && 0 <= j < state_index_asserted_edge(state, edge).validated.len()
+            && i != j
+        implies
+            !(#[trigger] state_index_asserted_edge(state, edge).validated[i]
+                == #[trigger] state_index_asserted_edge(state, edge).validated[j]
+                || state_index_asserted_edge(state, edge).validated[i].owner
+                    == state_index_asserted_edge(state, edge).validated[j].owner
+                    && state_index_asserted_edge(state, edge).validated[i].addr
+                        == state_index_asserted_edge(state, edge).validated[j].addr)
+    by {
+        assert(state_index_asserted_edge(state, edge).validated == state.validated);
+        assert(promoted_offer_unique_per_owner_addr(state));
+    }
 }
 
 pub proof fn query_result_enqueue_preserves_invariant(state: EngineStateCore, id: EngineIdCore)
@@ -988,6 +1060,23 @@ pub fn runtime_fact_id_eq_core(left: [u8; 32], right: [u8; 32]) -> (equal: bool)
         && left[31] == right[31]
 }
 
+pub closed spec fn runtime_projector_update_owner_allowed(
+    projected_id: [u8; 32],
+    update_owner: [u8; 32],
+) -> bool {
+    runtime_fact_id_eq(update_owner, projected_id)
+}
+
+pub fn runtime_projector_update_owner_gate_core(
+    projected_id: [u8; 32],
+    update_owner: [u8; 32],
+) -> (allowed: bool)
+    ensures
+        allowed == runtime_projector_update_owner_allowed(projected_id, update_owner),
+{
+    runtime_fact_id_eq_core(update_owner, projected_id)
+}
+
 pub closed spec fn runtime_id_seq_contains(ids: Seq<[u8; 32]>, id: [u8; 32]) -> bool {
     exists |i: int| 0 <= i < ids.len() && runtime_fact_id_eq(ids[i], id)
 }
@@ -995,6 +1084,15 @@ pub closed spec fn runtime_id_seq_contains(ids: Seq<[u8; 32]>, id: [u8; 32]) -> 
 pub proof fn runtime_fact_id_eq_reflexive(id: [u8; 32])
     ensures
         runtime_fact_id_eq(id, id),
+{
+}
+
+pub proof fn runtime_fact_id_eq_transitive(left: [u8; 32], mid: [u8; 32], right: [u8; 32])
+    requires
+        runtime_fact_id_eq(left, mid),
+        runtime_fact_id_eq(mid, right),
+    ensures
+        runtime_fact_id_eq(left, right),
 {
 }
 
@@ -1047,17 +1145,519 @@ pub fn runtime_enqueue_id_core(queue: Vec<[u8; 32]>, id: [u8; 32]) -> (out: Vec<
     }
 }
 
-} // verus!
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct EdgeAddr {
-    pub role: Role,
-    pub scope: Scope,
-    pub key: Key,
+    pub role: crate::core::offer::Role,
+    pub scope: crate::core::offer::Scope,
+    pub key: crate::core::offer::Key,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct RecordedDependency {
+    pub consumer: [u8; 32],
+    pub provider: [u8; 32],
+    pub addr: EdgeAddr,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ValidityEntry {
+    pub id: [u8; 32],
+    pub validity: crate::core::typestate::Validity,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct PromotedOffer {
+    pub owner: [u8; 32],
+    pub addr: EdgeAddr,
+}
+
+pub closed spec fn runtime_validity_is_valid(
+    validity: crate::core::typestate::Validity,
+) -> bool {
+    match validity {
+        crate::core::typestate::Validity::Valid => true,
+        crate::core::typestate::Validity::Invalid => false,
+    }
+}
+
+pub fn runtime_validity_is_valid_core(
+    validity: crate::core::typestate::Validity,
+) -> (is_valid: bool)
+    ensures
+        is_valid == runtime_validity_is_valid(validity),
+{
+    match validity {
+        crate::core::typestate::Validity::Valid => true,
+        crate::core::typestate::Validity::Invalid => false,
+    }
+}
+
+pub closed spec fn runtime_edge_addr_eq(left: EdgeAddr, right: EdgeAddr) -> bool {
+    crate::core::offer::role_eq(left.role, right.role)
+        && crate::core::offer::scope_eq(left.scope, right.scope)
+        && crate::core::offer::key_eq(left.key, right.key)
+}
+
+pub fn runtime_edge_addr_eq_core(left: EdgeAddr, right: EdgeAddr) -> (equal: bool)
+    ensures
+        equal == runtime_edge_addr_eq(left, right),
+{
+    crate::core::offer::role_eq_core(left.role, right.role)
+        && crate::core::offer::scope_eq_core(left.scope, right.scope)
+        && crate::core::offer::key_eq_core(left.key, right.key)
+}
+
+pub proof fn runtime_edge_addr_match_is_exact(left: EdgeAddr, right: EdgeAddr)
+    ensures
+        runtime_edge_addr_eq(left, right)
+            == (
+                crate::core::offer::role_eq(left.role, right.role)
+                    && crate::core::offer::scope_eq(left.scope, right.scope)
+                    && crate::core::offer::key_eq(left.key, right.key)
+            ),
+{
+}
+
+pub proof fn runtime_edge_addr_eq_reflexive(addr: EdgeAddr)
+    ensures
+        runtime_edge_addr_eq(addr, addr),
+{
+    crate::core::offer::match_address_atoms_exact(addr.role, addr.role, addr.key, addr.key);
+    assert(crate::core::offer::role_eq(addr.role, addr.role));
+    crate::core::offer::scope_eq_reflexive(addr.scope);
+    assert(crate::core::offer::scope_eq(addr.scope, addr.scope));
+    assert(crate::core::offer::key_eq(addr.key, addr.key));
+}
+
+pub proof fn runtime_edge_addr_eq_transitive(left: EdgeAddr, mid: EdgeAddr, right: EdgeAddr)
+    requires
+        runtime_edge_addr_eq(left, mid),
+        runtime_edge_addr_eq(mid, right),
+    ensures
+        runtime_edge_addr_eq(left, right),
+{
+    crate::core::offer::match_address_atoms_exact(left.role, mid.role, left.key, mid.key);
+    crate::core::offer::match_address_atoms_exact(mid.role, right.role, mid.key, right.key);
+    crate::core::offer::match_address_atoms_exact(left.role, right.role, left.key, right.key);
+    crate::core::offer::scope_eq_transitive(left.scope, mid.scope, right.scope);
+    assert(crate::core::offer::role_eq(left.role, right.role));
+    assert(crate::core::offer::scope_eq(left.scope, right.scope));
+    assert(crate::core::offer::key_eq(left.key, right.key));
+}
+
+pub closed spec fn runtime_validated_offer_addr(
+    offer: crate::core::offer::ValidatedOffer,
+) -> EdgeAddr {
+    EdgeAddr {
+        role: offer.role,
+        scope: offer.scope,
+        key: offer.key,
+    }
+}
+
+pub fn runtime_validated_offer_addr_core(
+    offer: crate::core::offer::ValidatedOffer,
+) -> (addr: EdgeAddr)
+    ensures
+        addr == runtime_validated_offer_addr(offer),
+        addr.role == offer.role,
+        addr.scope == offer.scope,
+        addr.key == offer.key,
+{
+    EdgeAddr {
+        role: offer.role,
+        scope: offer.scope,
+        key: offer.key,
+    }
+}
+
+pub fn runtime_validated_offer_matches_addr_core(
+    offer: crate::core::offer::ValidatedOffer,
+    addr: EdgeAddr,
+) -> (matches: bool)
+    ensures
+        matches == runtime_edge_addr_eq(runtime_validated_offer_addr(offer), addr),
+{
+    runtime_edge_addr_eq_core(runtime_validated_offer_addr_core(offer), addr)
+}
+
+pub closed spec fn runtime_validity_contains_valid(
+    entries: Seq<ValidityEntry>,
+    id: [u8; 32],
+) -> bool {
+    exists |i: int|
+        0 <= i < entries.len()
+            && runtime_fact_id_eq(entries[i].id, id)
+            && runtime_validity_is_valid(entries[i].validity)
+}
+
+#[allow(clippy::ptr_arg)]
+pub fn runtime_validity_contains_valid_core(
+    entries: &Vec<ValidityEntry>,
+    id: [u8; 32],
+) -> (found: bool)
+    ensures
+        found == runtime_validity_contains_valid(entries@, id),
+{
+    let mut i: usize = 0;
+    while i < entries.len()
+        invariant
+            0 <= i <= entries.len(),
+            forall |j: int| 0 <= j < i ==>
+                !(runtime_fact_id_eq(entries@[j].id, id)
+                    && runtime_validity_is_valid(entries@[j].validity)),
+        decreases entries.len() - i,
+    {
+        if runtime_fact_id_eq_core(entries[i].id, id)
+            && runtime_validity_is_valid_core(entries[i].validity)
+        {
+            assert(runtime_fact_id_eq(entries@[i as int].id, id));
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+pub closed spec fn runtime_validated_offer_for(
+    validated: Seq<crate::core::offer::ValidatedOffer>,
+    owner: [u8; 32],
+    addr: EdgeAddr,
+) -> bool {
+    exists |i: int|
+        0 <= i < validated.len()
+            && runtime_fact_id_eq(validated[i].owner, owner)
+            && runtime_edge_addr_eq(runtime_validated_offer_addr(validated[i]), addr)
+}
+
+#[allow(clippy::ptr_arg)]
+pub fn runtime_validated_offer_for_core(
+    validated: &Vec<crate::core::offer::ValidatedOffer>,
+    owner: [u8; 32],
+    addr: EdgeAddr,
+) -> (found: bool)
+    ensures
+        found == runtime_validated_offer_for(validated@, owner, addr),
+{
+    let mut i: usize = 0;
+    while i < validated.len()
+        invariant
+            0 <= i <= validated.len(),
+            forall |j: int| 0 <= j < i ==>
+                !(runtime_fact_id_eq(validated@[j].owner, owner)
+                    && runtime_edge_addr_eq(runtime_validated_offer_addr(validated@[j]), addr)),
+        decreases validated.len() - i,
+    {
+        if runtime_fact_id_eq_core(validated[i].owner, owner)
+            && runtime_validated_offer_matches_addr_core(validated[i], addr)
+        {
+            assert(runtime_fact_id_eq(validated@[i as int].owner, owner));
+            assert(runtime_edge_addr_eq(runtime_validated_offer_addr(validated@[i as int]), addr));
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+pub closed spec fn runtime_validated_offers_have_valid_owners(
+    validity: Seq<ValidityEntry>,
+    validated: Seq<crate::core::offer::ValidatedOffer>,
+) -> bool {
+    forall |i: int|
+        0 <= i < validated.len() ==>
+            runtime_validity_contains_valid(validity, #[trigger] validated[i].owner)
+}
+
+pub proof fn runtime_validated_offer_for_has_valid_owner(
+    validity: Seq<ValidityEntry>,
+    validated: Seq<crate::core::offer::ValidatedOffer>,
+    owner: [u8; 32],
+    addr: EdgeAddr,
+)
+    requires
+        runtime_validated_offers_have_valid_owners(validity, validated),
+        runtime_validated_offer_for(validated, owner, addr),
+    ensures
+        runtime_validity_contains_valid(validity, owner),
+{
+    let i = choose |i: int|
+        0 <= i < validated.len()
+            && runtime_fact_id_eq(validated[i].owner, owner)
+            && runtime_edge_addr_eq(runtime_validated_offer_addr(validated[i]), addr);
+    assert(runtime_validity_contains_valid(validity, validated[i].owner));
+    assert(runtime_fact_id_eq(validated[i].owner, owner));
+}
+
+pub proof fn runtime_validity_contains_valid_by_eq(
+    entries: Seq<ValidityEntry>,
+    known: [u8; 32],
+    target: [u8; 32],
+)
+    requires
+        runtime_validity_contains_valid(entries, known),
+        runtime_fact_id_eq(known, target),
+    ensures
+        runtime_validity_contains_valid(entries, target),
+{
+    let i = choose |i: int|
+        0 <= i < entries.len()
+            && runtime_fact_id_eq(entries[i].id, known)
+            && runtime_validity_is_valid(entries[i].validity);
+    runtime_fact_id_eq_transitive(entries[i].id, known, target);
+}
+
+pub proof fn runtime_validated_offer_for_by_eq(
+    validated: Seq<crate::core::offer::ValidatedOffer>,
+    known_owner: [u8; 32],
+    known_addr: EdgeAddr,
+    target_owner: [u8; 32],
+    target_addr: EdgeAddr,
+)
+    requires
+        runtime_validated_offer_for(validated, known_owner, known_addr),
+        runtime_fact_id_eq(known_owner, target_owner),
+        runtime_edge_addr_eq(known_addr, target_addr),
+    ensures
+        runtime_validated_offer_for(validated, target_owner, target_addr),
+{
+    let i = choose |i: int|
+        0 <= i < validated.len()
+            && runtime_fact_id_eq(validated[i].owner, known_owner)
+            && runtime_edge_addr_eq(runtime_validated_offer_addr(validated[i]), known_addr);
+    runtime_fact_id_eq_transitive(validated[i].owner, known_owner, target_owner);
+    runtime_edge_addr_eq_transitive(runtime_validated_offer_addr(validated[i]), known_addr, target_addr);
+}
+
+pub closed spec fn runtime_dependency_for(
+    dependencies: Seq<RecordedDependency>,
+    consumer: [u8; 32],
+    provider: [u8; 32],
+    addr: EdgeAddr,
+) -> bool {
+    exists |i: int|
+        0 <= i < dependencies.len()
+            && runtime_fact_id_eq(dependencies[i].consumer, consumer)
+            && runtime_fact_id_eq(dependencies[i].provider, provider)
+            && runtime_edge_addr_eq(dependencies[i].addr, addr)
+}
+
+pub closed spec fn runtime_dependency_provenance(
+    validity: Seq<ValidityEntry>,
+    validated: Seq<crate::core::offer::ValidatedOffer>,
+    dependencies: Seq<RecordedDependency>,
+) -> bool {
+    forall |i: int|
+        0 <= i < dependencies.len() ==>
+            runtime_validity_contains_valid(validity, #[trigger] dependencies[i].consumer)
+                && runtime_validity_contains_valid(validity, dependencies[i].provider)
+                && runtime_validated_offer_for(
+                    validated,
+                    dependencies[i].provider,
+                    dependencies[i].addr,
+                )
+}
+
+pub proof fn runtime_dependency_has_valid_provider(
+    validity: Seq<ValidityEntry>,
+    validated: Seq<crate::core::offer::ValidatedOffer>,
+    dependencies: Seq<RecordedDependency>,
+    consumer: [u8; 32],
+    provider: [u8; 32],
+    addr: EdgeAddr,
+)
+    requires
+        runtime_dependency_provenance(validity, validated, dependencies),
+        runtime_dependency_for(dependencies, consumer, provider, addr),
+    ensures
+        runtime_validity_contains_valid(validity, consumer),
+        runtime_validity_contains_valid(validity, provider),
+        runtime_validated_offer_for(validated, provider, addr),
+{
+    let i = choose |i: int|
+        0 <= i < dependencies.len()
+            && runtime_fact_id_eq(dependencies[i].consumer, consumer)
+            && runtime_fact_id_eq(dependencies[i].provider, provider)
+            && runtime_edge_addr_eq(dependencies[i].addr, addr);
+    assert(runtime_validity_contains_valid(validity, dependencies[i].consumer));
+    assert(runtime_validity_contains_valid(validity, dependencies[i].provider));
+    assert(runtime_validated_offer_for(validated, dependencies[i].provider, dependencies[i].addr));
+    runtime_validity_contains_valid_by_eq(validity, dependencies[i].consumer, consumer);
+    runtime_validity_contains_valid_by_eq(validity, dependencies[i].provider, provider);
+    runtime_validated_offer_for_by_eq(
+        validated,
+        dependencies[i].provider,
+        dependencies[i].addr,
+        provider,
+        addr,
+    );
+}
+
+pub fn runtime_dependency_eq_core(
+    left: RecordedDependency,
+    right: RecordedDependency,
+) -> (equal: bool)
+    ensures
+        equal == (
+            runtime_fact_id_eq(left.consumer, right.consumer)
+                && runtime_fact_id_eq(left.provider, right.provider)
+                && runtime_edge_addr_eq(left.addr, right.addr)
+        ),
+{
+    runtime_fact_id_eq_core(left.consumer, right.consumer)
+        && runtime_fact_id_eq_core(left.provider, right.provider)
+        && runtime_edge_addr_eq_core(left.addr, right.addr)
+}
+
+#[allow(clippy::ptr_arg)]
+pub fn runtime_dependency_contains_core(
+    dependencies: &Vec<RecordedDependency>,
+    dep: RecordedDependency,
+) -> (found: bool)
+    ensures
+        found == runtime_dependency_for(dependencies@, dep.consumer, dep.provider, dep.addr),
+{
+    let mut i: usize = 0;
+    while i < dependencies.len()
+        invariant
+            0 <= i <= dependencies.len(),
+            forall |j: int| 0 <= j < i ==>
+                !(
+                    runtime_fact_id_eq(dependencies@[j].consumer, dep.consumer)
+                        && runtime_fact_id_eq(dependencies@[j].provider, dep.provider)
+                        && runtime_edge_addr_eq(dependencies@[j].addr, dep.addr)
+                ),
+        decreases dependencies.len() - i,
+    {
+        if runtime_dependency_eq_core(dependencies[i], dep) {
+            assert(runtime_fact_id_eq(dependencies@[i as int].consumer, dep.consumer));
+            assert(runtime_fact_id_eq(dependencies@[i as int].provider, dep.provider));
+            assert(runtime_edge_addr_eq(dependencies@[i as int].addr, dep.addr));
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+pub fn runtime_record_dependency_core(
+    dependencies: Vec<RecordedDependency>,
+    dep: RecordedDependency,
+) -> (out: Vec<RecordedDependency>)
+    ensures
+        runtime_dependency_for(out@, dep.consumer, dep.provider, dep.addr),
+        runtime_dependency_for(dependencies@, dep.consumer, dep.provider, dep.addr) ==> out@ == dependencies@,
+        !runtime_dependency_for(dependencies@, dep.consumer, dep.provider, dep.addr) ==> out@ == dependencies@.push(dep),
+{
+    if runtime_dependency_contains_core(&dependencies, dep) {
+        dependencies
+    } else {
+        let mut out = dependencies;
+        out.push(dep);
+        proof {
+            let i = dependencies@.len() as int;
+            assert(out@[i] == dep);
+            runtime_fact_id_eq_reflexive(dep.consumer);
+            runtime_fact_id_eq_reflexive(dep.provider);
+            runtime_edge_addr_eq_reflexive(dep.addr);
+        }
+        out
+    }
+}
+
+pub closed spec fn runtime_promoted_offer_for(
+    promoted: Seq<PromotedOffer>,
+    owner: [u8; 32],
+    addr: EdgeAddr,
+) -> bool {
+    exists |i: int|
+        0 <= i < promoted.len()
+            && runtime_fact_id_eq(promoted[i].owner, owner)
+            && runtime_edge_addr_eq(promoted[i].addr, addr)
+}
+
+#[allow(clippy::ptr_arg)]
+pub fn runtime_promoted_offer_contains_core(
+    promoted: &Vec<PromotedOffer>,
+    owner: [u8; 32],
+    addr: EdgeAddr,
+) -> (found: bool)
+    ensures
+        found == runtime_promoted_offer_for(promoted@, owner, addr),
+{
+    let mut i: usize = 0;
+    while i < promoted.len()
+        invariant
+            0 <= i <= promoted.len(),
+            forall |j: int| 0 <= j < i ==>
+                !(runtime_fact_id_eq(promoted@[j].owner, owner)
+                    && runtime_edge_addr_eq(promoted@[j].addr, addr)),
+        decreases promoted.len() - i,
+    {
+        if runtime_fact_id_eq_core(promoted[i].owner, owner)
+            && runtime_edge_addr_eq_core(promoted[i].addr, addr)
+        {
+            assert(runtime_fact_id_eq(promoted@[i as int].owner, owner));
+            assert(runtime_edge_addr_eq(promoted@[i as int].addr, addr));
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+pub fn runtime_promote_offer_key_core(
+    promoted: Vec<PromotedOffer>,
+    owner: [u8; 32],
+    addr: EdgeAddr,
+) -> (out: Vec<PromotedOffer>)
+    ensures
+        runtime_promoted_offer_for(out@, owner, addr),
+        runtime_promoted_offer_for(promoted@, owner, addr) ==> out@ == promoted@,
+        !runtime_promoted_offer_for(promoted@, owner, addr) ==> out@ == promoted@.push(PromotedOffer { owner, addr }),
+{
+    if runtime_promoted_offer_contains_core(&promoted, owner, addr) {
+        promoted
+    } else {
+        let mut out = promoted;
+        out.push(PromotedOffer { owner, addr });
+        proof {
+            let i = promoted@.len() as int;
+            assert(out@[i] == PromotedOffer { owner, addr });
+            runtime_fact_id_eq_reflexive(owner);
+            runtime_edge_addr_eq_reflexive(addr);
+        }
+        out
+    }
+}
+
+pub fn runtime_context_offer_allowed_core(
+    validity: &Vec<ValidityEntry>,
+    offer: crate::core::offer::ValidatedOffer,
+    need_addr: EdgeAddr,
+) -> (allowed: bool)
+    ensures
+        allowed == (
+            runtime_validity_contains_valid(validity@, offer.owner)
+                && runtime_edge_addr_eq(runtime_validated_offer_addr(offer), need_addr)
+        ),
+{
+    runtime_validity_contains_valid_core(validity, offer.owner)
+        && runtime_validated_offer_matches_addr_core(offer, need_addr)
+}
+
+} // verus!
 
 impl EdgeAddr {
     fn from_offer<V>(offer: &Offer<V>) -> Self {
+        Self {
+            role: offer.role,
+            scope: offer.scope,
+            key: offer.key,
+        }
+    }
+
+    fn from_validated_offer(offer: &ValidatedOffer) -> Self {
         Self {
             role: offer.role,
             scope: offer.scope,
@@ -1146,11 +1746,9 @@ impl<P: Projector> MemIndex<P> {
     fn offerers(&self, addr: EdgeAddr) -> Vec<FactId> {
         let mut ids = Vec::new();
         for entry in &self.entries {
-            if entry
-                .edges
-                .iter()
-                .any(|edge| edge.is_offer() && EdgeAddr::from_offer(edge) == addr)
-                && !runtime_queue_contains_id(&ids, entry.id)
+            if entry.edges.iter().any(|edge| {
+                edge.is_offer() && runtime_edge_addr_eq_core(EdgeAddr::from_offer(edge), addr)
+            }) && !runtime_queue_contains_id(&ids, entry.id)
             {
                 ids.push(entry.id);
             }
@@ -1161,11 +1759,9 @@ impl<P: Projector> MemIndex<P> {
     fn needers(&self, addr: EdgeAddr) -> Vec<FactId> {
         let mut ids = Vec::new();
         for entry in &self.entries {
-            if entry
-                .edges
-                .iter()
-                .any(|edge| edge.is_need() && EdgeAddr::from_offer(edge) == addr)
-                && !runtime_queue_contains_id(&ids, entry.id)
+            if entry.edges.iter().any(|edge| {
+                edge.is_need() && runtime_edge_addr_eq_core(EdgeAddr::from_offer(edge), addr)
+            }) && !runtime_queue_contains_id(&ids, entry.id)
             {
                 ids.push(entry.id);
             }
@@ -1174,31 +1770,16 @@ impl<P: Projector> MemIndex<P> {
     }
 }
 
-#[derive(Clone, Copy)]
-pub struct ValidatedOffer {
-    pub owner: FactId,
-    pub offer: Offer<Validated>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct RecordedDependency {
-    pub consumer: FactId,
-    pub provider: FactId,
-    pub addr: EdgeAddr,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct ValidityEntry {
-    pub id: FactId,
-    pub validity: Validity,
-}
-
 #[derive(Clone, Default)]
 pub struct ValidityIndex {
     entries: Vec<ValidityEntry>,
 }
 
 impl ValidityIndex {
+    pub fn is_valid(&self, id: &FactId) -> bool {
+        runtime_validity_contains_valid_core(&self.entries, *id)
+    }
+
     pub fn get(&self, id: &FactId) -> Option<&Validity> {
         self.entries
             .iter()
@@ -1206,7 +1787,7 @@ impl ValidityIndex {
             .map(|entry| &entry.validity)
     }
 
-    pub fn insert(&mut self, id: FactId, validity: Validity) -> Option<Validity> {
+    pub(crate) fn insert(&mut self, id: FactId, validity: Validity) -> Option<Validity> {
         for entry in &mut self.entries {
             if runtime_fact_id_eq_core(entry.id, id) {
                 let old = entry.validity;
@@ -1239,11 +1820,11 @@ impl ValidityIndex {
 
 pub struct EngineState<P: Projector> {
     pub mem: MemIndex<P>,
-    pub projector_state: P::State,
+    projector_state: P::State,
     pub validity: ValidityIndex,
-    pub validated: Vec<ValidatedOffer>,
-    pub dependencies: Vec<RecordedDependency>,
-    promoted_offers: Vec<(FactId, EdgeAddr)>,
+    validated: Vec<ValidatedOffer>,
+    dependencies: Vec<RecordedDependency>,
+    promoted_offers: Vec<PromotedOffer>,
     to_admit: Vec<FactId>,
     to_project: Vec<FactId>,
     need_queries: Vec<EdgeAddr>,
@@ -1293,6 +1874,18 @@ where
 
     pub fn pending_query_len(&self) -> usize {
         self.need_queries.len() + self.offer_queries.len()
+    }
+
+    pub(crate) fn projector_state(&self) -> &P::State {
+        &self.projector_state
+    }
+
+    pub fn validated(&self) -> &[ValidatedOffer] {
+        &self.validated
+    }
+
+    pub fn dependencies(&self) -> &[RecordedDependency] {
+        &self.dependencies
     }
 
     /// Admit an already-decoded local item into memory. This is the non-storage
@@ -1362,17 +1955,7 @@ where
             return Ok(None);
         };
 
-        for need in edges.iter().filter(|edge| edge.is_need()) {
-            let addr = EdgeAddr::from_offer(need);
-            for provider in self.mem.offerers(addr) {
-                if !self.validity.contains_key(&provider) {
-                    self.enqueue_project(provider);
-                }
-            }
-            if !self.has_validated_offer(addr) {
-                self.enqueue_need_query(addr);
-            }
-        }
+        self.prepare_projection_needs(&edges);
 
         if !self.needs_satisfied(&edges) {
             self.validity.insert(id, Validity::Invalid);
@@ -1384,53 +1967,27 @@ where
         debug_assert!(!interface.project_has_storage);
         debug_assert!(!interface.project_has_clock);
         debug_assert!(!interface.project_has_socket);
+        debug_assert!(!interface.project_has_state);
         debug_assert!(interface.project_reads_validated_context);
         debug_assert!(interface.project_updates_are_inert);
-        let out = P::project(&admitted, self.collect(&edges), &self.projector_state);
-        let effective_validity = out.validity;
-        let updates = out.updates;
-        for update in &updates {
-            if !runtime_fact_id_eq_core(P::update_owner(update), id) {
-                return Err("projector returned state update for a different fact".to_string());
-            }
-        }
+        let out = P::project(&admitted, self.collect(&edges));
+        let ProjectOutcome {
+            validity: effective_validity,
+            emitted,
+            updates,
+        } = out;
+        self.ensure_projector_updates_owned(id, &updates)?;
 
         self.validity.insert(id, effective_validity);
-        for update in updates {
-            P::apply_update(&mut self.projector_state, update);
-        }
+        self.apply_projector_updates(updates);
 
         if effective_validity == Validity::Valid {
             self.record_dependencies(id, &edges);
-            for offer in edges.iter().copied().filter(|edge| edge.is_offer()) {
-                let addr = EdgeAddr::from_offer(&offer);
-                if self.promoted_offers.iter().any(|(owner, promoted_addr)| {
-                    runtime_fact_id_eq_core(*owner, id) && *promoted_addr == addr
-                }) {
-                    continue;
-                }
-                self.promoted_offers.push((id, addr));
-                let validated = ValidatedOffer {
-                    owner: id,
-                    offer: offer.validate(),
-                };
-                self.validated.push(validated);
-                for needer in self.mem.needers(addr) {
-                    self.enqueue_project_if_not_valid(needer);
-                }
-                self.enqueue_offer_query(addr);
-            }
+            self.promote_valid_offers_for(id, &edges);
         }
 
         if effective_validity == Validity::Valid {
-            for emitted in out.emitted {
-                let id = fact_id(&emitted.bytes);
-                let item = P::decode(&emitted.bytes)?;
-                if P::encode(&item) != emitted.bytes {
-                    return Err("projector emitted non-canonical bytes".to_string());
-                }
-                self.index_item(id, item);
-            }
+            self.admit_emitted_facts(emitted)?;
         }
 
         Ok(Some(effective_validity))
@@ -1444,13 +2001,21 @@ where
     }
 
     fn enqueue_need_query(&mut self, addr: EdgeAddr) {
-        if !self.need_queries.contains(&addr) {
+        if !self
+            .need_queries
+            .iter()
+            .any(|queued| runtime_edge_addr_eq_core(*queued, addr))
+        {
             self.need_queries.push(addr);
         }
     }
 
     fn enqueue_offer_query(&mut self, addr: EdgeAddr) {
-        if !self.offer_queries.contains(&addr) {
+        if !self
+            .offer_queries
+            .iter()
+            .any(|queued| runtime_edge_addr_eq_core(*queued, addr))
+        {
             self.offer_queries.push(addr);
         }
     }
@@ -1516,7 +2081,7 @@ where
     fn has_validated_offer(&self, addr: EdgeAddr) -> bool {
         self.validated
             .iter()
-            .any(|vo| EdgeAddr::from_offer(&vo.offer) == addr)
+            .any(|offer| runtime_context_offer_allowed_core(&self.validity.entries, *offer, addr))
     }
 
     fn needs_satisfied(&self, edges: &[Offer<Asserted>]) -> bool {
@@ -1526,30 +2091,107 @@ where
             .all(|need| self.has_validated_offer(EdgeAddr::from_offer(need)))
     }
 
+    fn prepare_projection_needs(&mut self, edges: &[Offer<Asserted>]) {
+        for need in edges.iter().filter(|edge| edge.is_need()) {
+            let addr = EdgeAddr::from_offer(need);
+            for provider in self.mem.offerers(addr) {
+                if !self.validity.contains_key(&provider) {
+                    self.enqueue_project(provider);
+                }
+            }
+            if !self.has_validated_offer(addr) {
+                self.enqueue_need_query(addr);
+            }
+        }
+    }
+
+    fn ensure_projector_updates_owned(
+        &self,
+        projected_id: FactId,
+        updates: &[P::Update],
+    ) -> Result<(), String> {
+        for update in updates {
+            if !runtime_projector_update_owner_gate_core(projected_id, P::update_owner(update)) {
+                return Err("projector returned state update for a different fact".to_string());
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_projector_updates(&mut self, updates: Vec<P::Update>) {
+        for update in updates {
+            P::apply_update(&mut self.projector_state, update);
+        }
+    }
+
+    fn promote_valid_offers_for(&mut self, owner: FactId, edges: &[Offer<Asserted>]) {
+        if !self.validity.is_valid(&owner) {
+            return;
+        }
+        for offer in edges.iter().copied().filter(|edge| edge.is_offer()) {
+            let addr = EdgeAddr::from_offer(&offer);
+            if runtime_promoted_offer_contains_core(&self.promoted_offers, owner, addr) {
+                continue;
+            }
+            self.promoted_offers = runtime_promote_offer_key_core(
+                std::mem::take(&mut self.promoted_offers),
+                owner,
+                addr,
+            );
+            self.validated.push(offer.validate(owner));
+            for needer in self.mem.needers(addr) {
+                self.enqueue_project_if_not_valid(needer);
+            }
+            self.enqueue_offer_query(addr);
+        }
+    }
+
+    fn admit_emitted_facts(
+        &mut self,
+        emitted: Vec<super::projector::EmittedFact>,
+    ) -> Result<(), String> {
+        for emitted in emitted {
+            let id = fact_id(&emitted.bytes);
+            let item = P::decode(&emitted.bytes)?;
+            if P::encode(&item) != emitted.bytes {
+                return Err("projector emitted non-canonical bytes".to_string());
+            }
+            self.index_item(id, item);
+        }
+        Ok(())
+    }
+
     fn record_dependencies(&mut self, consumer: FactId, edges: &[Offer<Asserted>]) {
+        if !self.validity.is_valid(&consumer) {
+            return;
+        }
         for need in edges.iter().filter(|edge| edge.is_need()) {
             let addr = EdgeAddr::from_offer(need);
             let providers: Vec<_> = self
                 .validated
                 .iter()
                 .copied()
-                .filter(|vo| EdgeAddr::from_offer(&vo.offer) == addr)
+                .filter(|offer| {
+                    runtime_edge_addr_eq_core(EdgeAddr::from_validated_offer(offer), addr)
+                })
                 .collect();
-            for vo in providers {
-                debug_assert!(self.validity.get(&consumer) == Some(&Validity::Valid));
-                debug_assert!(self.validity.get(&vo.owner) == Some(&Validity::Valid));
-                debug_assert_eq!(EdgeAddr::from_offer(&vo.offer), addr);
-                if !self.dependencies.iter().any(|dep| {
-                    runtime_fact_id_eq_core(dep.consumer, consumer)
-                        && runtime_fact_id_eq_core(dep.provider, vo.owner)
-                        && dep.addr == addr
-                }) {
-                    self.dependencies.push(RecordedDependency {
-                        consumer,
-                        provider: vo.owner,
-                        addr,
-                    });
+            for offer in providers {
+                let provider = offer.owner();
+                if !self.validity.is_valid(&provider) {
+                    continue;
                 }
+                debug_assert!(runtime_edge_addr_eq_core(
+                    EdgeAddr::from_validated_offer(&offer),
+                    addr
+                ));
+                self.dependencies = runtime_record_dependency_core(
+                    std::mem::take(&mut self.dependencies),
+                    RecordedDependency {
+                        consumer,
+                        provider,
+                        addr,
+                    },
+                );
             }
         }
     }
@@ -1558,17 +2200,17 @@ where
         let mut offers = vec![];
         for need in edges.iter().filter(|edge| edge.is_need()) {
             let addr = EdgeAddr::from_offer(need);
-            for vo in self
-                .validated
-                .iter()
-                .filter(|vo| EdgeAddr::from_offer(&vo.offer) == addr)
-            {
-                debug_assert!(self.validity.get(&vo.owner) == Some(&Validity::Valid));
-                debug_assert!(self.promoted_offers.iter().any(|(owner, promoted_addr)| {
-                    runtime_fact_id_eq_core(*owner, vo.owner)
-                        && *promoted_addr == EdgeAddr::from_offer(&vo.offer)
-                }));
-                offers.push(vo.offer);
+            for vo in self.validated.iter().filter(|offer| {
+                runtime_edge_addr_eq_core(EdgeAddr::from_validated_offer(offer), addr)
+            }) {
+                debug_assert!(runtime_promoted_offer_contains_core(
+                    &self.promoted_offers,
+                    vo.owner(),
+                    EdgeAddr::from_validated_offer(vo)
+                ));
+                if runtime_context_offer_allowed_core(&self.validity.entries, *vo, addr) {
+                    offers.push(*vo);
+                }
             }
         }
         Context::from(offers)

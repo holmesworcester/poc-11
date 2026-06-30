@@ -18,7 +18,7 @@
 //!       Verified below in this file by `replay_report_surface_contract`.
 //! - [ ] Liveness: wake schedules work from newly available facts through
 //!       matching needers.
-//! - [x] Safety: in the proof-facing replay model, every accepted transition
+//! - [x] Safety: in the Verus-visible replay model, every accepted transition
 //!       trace reports only an engine state satisfying the validated-offer
 //!       invariant. Verified below by `replay_reports_engine_validity`.
 //! - [ ] Safety: concrete successful replay/wake results report the runtime

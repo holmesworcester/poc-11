@@ -22,7 +22,7 @@
 //! - [x] Safety: this module is re-export-only; it adds no behavior to prove.
 //!       Enforced by source-contract tests.
 //! Imported theorem checklist:
-//! - [x] `facts::link::project` owns link-family semantics and proof-facing
+//! - [x] `facts::link::project` owns link-family semantics and Verus-visible
 //!       supplied-chain link/core preservation plus derivable-chain transitive
 //!       validity. Proven in
 //!       `src/facts/link/project.rs::replay_preserves_supplied_link_chain_to_anchor`
@@ -39,7 +39,7 @@ pub mod api_unproven;
 pub mod cli_unproven;
 pub mod project;
 
-pub use api_unproven::{chain_report, Report};
+pub use api_unproven::{chain_report, projected_from_engine, Report};
 pub use project::{
     fixed_link_content, link_edges, link_from_params, link_id, link_project_validity,
     link_semantic_root, valid_link_key, Link, LinkProjector, LinkState, ProjectedLink, LINK,

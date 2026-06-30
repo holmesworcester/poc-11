@@ -35,7 +35,7 @@
 //!   a durable byte write only under `P::durable`.
 //! - Prove the returned token contains exactly the original item and computed id.
 //! - Prove by type inspection that this function constructs no `Validity`,
-//!   `Context`, or `Offer<Validated>`.
+//!   `Context`, or `ValidatedOffer`.
 use super::index::Index;
 use super::item::{fact_id, FactId};
 use super::projector::Projector;

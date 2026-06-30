@@ -8,7 +8,7 @@
 //!   parameters chosen by the app/frontend, and format returned data.
 //! - Forbidden here: defining link constructors, defining codec/extraction/
 //!   projection rules, interpreting root/domain semantics, creating `Validity`,
-//!   creating `Context`, or creating `Offer<Validated>`.
+//!   creating `Context`, or creating `ValidatedOffer`.
 //! - CLI output is display text. It is not proof evidence.
 //!
 //! Invariant checklist (Verus):
@@ -20,7 +20,7 @@
 //! - [ ] Safety: displayed ids, roots, depths, and completeness are reports only;
 //!       they do not affect future validity.
 //! - [ ] Safety: CLI code cannot construct `Validity`, `Context`, or
-//!       `Offer<Validated>`.
+//!       `ValidatedOffer`.
 //! Imported theorem checklist:
 //! - [x] `facts::link::project`: `link_from_params` owns link construction
 //!       semantics. Proven in

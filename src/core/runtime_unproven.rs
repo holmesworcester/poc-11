@@ -29,7 +29,7 @@
 //! - Prove ingress calls core admission only on frames decoded by `P::decode` and
 //!   drops decode failures.
 //! - Prove this module contains no path to `P::project`, `Context`, or
-//!   `Offer<Validated>`.
+//!   `ValidatedOffer`.
 //! - Prove egress and clock effects only influence retry/liveness state.
 use std::collections::HashSet;
 use std::io::Write;

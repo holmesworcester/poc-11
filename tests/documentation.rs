@@ -139,7 +139,7 @@ fn in_memory_projection_note_records_extract_project_boundary() {
         "persist facts and a syntactic needs/offers index; project the active range in memory; resolve cross-time matches by lookup",
         "fn extract(item: &Item) -> Vec<Edge>",
         "fn project(",
-        "st: &Self::State",
+        "fn project(item: &Admitted<Self::Item>, ctx: Context<Validated>)",
         ") -> ProjectOutcome<Self::Update>",
         "fn update_owner(update: &Self::Update) -> FactId",
         "fn apply_update(st: &mut Self::State, update: Self::Update)",
@@ -190,7 +190,7 @@ fn proof_plan_records_unproven_to_unsuffixed_migration_and_link_domain_theorem()
         "wire = tag[1] | has_prev[1] | prev[32] | has_root[1] | root[32] | content[40]",
         "Absent `prev` and `root` slots are zero-filled and rejected if nonzero",
         "`timestamp_le[8] | label_digest[32]`",
-        "exact proof-facing id-vector construction",
+        "exact Verus-visible id-vector construction",
         "Source-file invariant checklists should state user-significant or threat-model-significant properties first",
         "Every checklist item must be labeled `Safety:` or `Liveness:`",
         "Do not put OS/socket/filesystem progress in a Verus invariant",
@@ -200,16 +200,17 @@ fn proof_plan_records_unproven_to_unsuffixed_migration_and_link_domain_theorem()
         "A child link is valid only when validated context contains `valid_link(parent_id, claimed_root_id)`",
         "Malformed `prev`/`root` combinations emit no edges and cannot validate",
         "The link projector proves any valid projection statement is for its own fact id and semantic root",
-        "imports the core engine theorem that every proof-facing validated offer has a valid owner",
+        "imports the core engine theorem that every Verus-visible validated offer has a valid owner",
         "derivable-chain transitive validity over decoded link facts",
-        "The stronger link-owned theorem models a decoded-link world",
+        "The stronger link-owned theorem runs over explicit decoded-link inputs",
         "link derivable through its own `prev/root` fields",
         "The engine runtime has been simplified to Vec-backed state",
         "running transitions directly",
         "before any HashMap/view optimization",
         "Runtime id queue scheduling now calls a Verus-verified Vec-backed enqueue kernel",
-        "projection, promotion, dependency recording, and effect-result transitions still need the same treatment",
-        "direct runtime proof showing concrete replay state supplies that decoded-link world",
+        "The projection path now also calls Verus-verified kernels for validated-context gating",
+        "whole-drain composition still need the same direct treatment",
+        "direct runtime proof showing concrete replay state supplies those decoded links",
         "The target composition theorem is",
         "core drain-prefix validated-context provenance",
         "core replay dependency-closure soundness",
@@ -220,7 +221,7 @@ fn proof_plan_records_unproven_to_unsuffixed_migration_and_link_domain_theorem()
         "Fair-input liveness model",
         "A file loses `_unproven` only after its invariant-bearing behavior is covered by Verus-verified executable code",
         "statement-to-owner lemma",
-        "The current link proof proves the induction over decoded links and `prev/root` dependencies",
+        "The current link proof proves the induction over explicit decoded-link inputs and `prev/root` dependencies",
     ] {
         assert!(
             normalized.contains(required),
@@ -284,7 +285,7 @@ fn proof_projector_style_guide_records_narrative_structure() {
         "=== Spec Models ===",
         "Role: define intended meaning",
         "=== Executable Kernels ===",
-        "Role: implement the spec models as verified running proof-facing functions",
+        "Role: implement the spec models as verified running Verus-visible functions",
         "=== Lemmas ===",
         "Role: package reusable theorem facts over the kernels",
         "=== Runtime Implementation ===",
@@ -295,7 +296,7 @@ fn proof_projector_style_guide_records_narrative_structure() {
         "CODEC. Its bytes decode canonically",
         "SHAPE. It is either a root, a child, or malformed",
         "EXTRACT. Roots assert `valid_link(self,self)`",
-        "CONTEXT. A child may validate only from exact validated parent/root",
+        "CONTEXT. A child may validate only from exact owner-sensitive parent/root",
         "PROJECT. A valid projection promotes only its own statement and emits",
         "no raw facts",
         "STATE. Projection updates only this link id's read-model entry",
@@ -345,7 +346,7 @@ fn link_project_file_follows_proof_projector_narrative_sections() {
         "1. CODEC. Its bytes decode canonically to exactly one `Link`",
         "2. SHAPE. It is either a root, a child, or malformed",
         "3. EXTRACT. Roots assert `valid_link(self,self)`",
-        "4. CONTEXT. A child may validate only from exact validated parent/root",
+        "4. CONTEXT. A child may validate only from exact owner-sensitive parent/root",
         "5. PROJECT. A valid projection promotes only its own statement and emits no",
         "raw facts",
         "6. STATE. Projection updates only this link id's read-model entry",
@@ -355,9 +356,9 @@ fn link_project_file_follows_proof_projector_narrative_sections() {
         "Local theorem checklist:",
         "Proof strategy:",
         "Reader map:",
-        "Vocabulary defines the runtime and proof-facing nouns",
+        "Vocabulary defines the runtime and Verus-visible nouns",
         "Spec models define intended meaning",
-        "Executable kernels prove running proof-facing implementations",
+        "Executable kernels prove running Verus-visible implementations",
         "Lemmas expose reusable theorem facts",
         "Runtime implementation routes real Rust behavior through the kernels",
         "Wiring and boundary code connects link semantics to the generic projector",
@@ -563,14 +564,18 @@ fn proof_target_files_have_verus_invariant_checklists() {
         "Owned invariant: validated-context provenance and ongoing engine safety",
         "Safety: every runtime in-memory fact is paired with the id derived from",
         "bytes before the engine hands it to a projector",
-        "Safety: a projector is called only after every asserted need has a",
-        "matching validated offer",
-        "it receives only validated offers",
+        "Safety: the concrete projection path checks readiness and context",
+        "collection through the actual Vec-backed validity and validated-offer",
+        "runtime_context_offer_allowed_core",
         "Safety: abstract transition helper coverage: every modeled validated",
         "Safety: every abstract admit/query/project/promote/emit transition",
         "Safety: abstract transition helper coverage: raw bytes returned in",
         "Safety: the concrete runtime `EngineState` Vec-backed implementation",
         "Safety: runtime id queue scheduling uses Verus-verified bytewise fact-id",
+        "Safety: runtime address matching for readiness checks",
+        "runtime_edge_addr_eq_core",
+        "Safety: runtime projector state updates are applied only when",
+        "runtime_projector_update_owner_gate_core",
         "runtime_enqueue_id_core",
         "unproved HashMap/HashSet/VecDeque refinement layer",
         "reject any update whose owner is not the",
@@ -580,6 +585,8 @@ fn proof_target_files_have_verus_invariant_checklists() {
         "`src/core/item_unproven.rs::fact_id_content_address`",
         "`core::offer`: asserted-to-validated promotion preserves edge address",
         "`src/core/offer_unproven.rs::validate_preserves_offer_address`",
+        "`src/core/offer_unproven.rs::edge_kind_direction_exact`",
+        "`src/core/offer_unproven.rs::match_address_atoms_exact`",
         "`src/core/engine_unproven.rs::engine_transition_preserves_validated_context_provenance`",
         "Proof strategy:",
     ] {
@@ -592,12 +599,16 @@ fn proof_target_files_have_verus_invariant_checklists() {
     let offer = normalize_whitespace(&source_text(&root.join("src/core/offer_unproven.rs")));
     for required in [
         "Owned invariant: edge representation and promotion shape",
-        "Safety: matching depends only on `(role, scope, key)`",
+        "Safety: role/key match atoms are exact value comparisons",
+        "Safety: direction checks distinguish needs from offers exactly",
         "Verified below in this file",
         "Safety: promotion preserves the asserted edge's address and metadata",
+        "and attaches the offering fact id as the validated owner",
         "src/core/offer_unproven.rs::asserted_edge_address_shape",
         "src/core/offer_unproven.rs::validate_preserves_offer_address",
         "src/core/offer_unproven.rs::validated_offer_typestate_only",
+        "src/core/offer_unproven.rs::edge_kind_direction_exact",
+        "src/core/offer_unproven.rs::match_address_atoms_exact",
     ] {
         assert!(
             offer.contains(required),
@@ -608,8 +619,8 @@ fn proof_target_files_have_verus_invariant_checklists() {
     let typestate = normalize_whitespace(&source_text(&root.join("src/core/typestate.rs")));
     for required in [
         "Owned invariant: validated context representation",
-        "Safety: `Context` can contain only `Offer<Validated>`",
-        "Safety: `has_offer` answers only whether an exact validated match",
+        "Safety: `Context` can contain only owner-bearing `ValidatedOffer`",
+        "Safety: owner-sensitive lookup answers only whether an exact validated",
         "src/core/typestate.rs::context_validated_only",
         "src/core/typestate.rs::context_lookup_exact",
     ] {
@@ -755,7 +766,9 @@ fn typestate_verified_kernel_is_running_code() {
 
     for required in [
         "context_shape_core()",
-        "context_lookup_core(o.role == role, &o.key == key).matched",
+        "role_eq_core(o.role, role)",
+        "key_eq_core(o.key, *key)",
+        "pub fn has_offer_from(&self, owner: FactId, role: Role, key: &Key) -> bool",
     ] {
         assert!(
             typestate.contains(required),
@@ -865,12 +878,24 @@ fn engine_turn_play_proof_status_is_honest() {
         "pub fn runtime_fact_id_eq_core",
         "pub fn runtime_queue_contains_id",
         "pub fn runtime_enqueue_id_core",
-        "pub dependencies: Vec<RecordedDependency>",
+        "dependencies: Vec<RecordedDependency>",
+        "pub fn dependencies(&self) -> &[RecordedDependency]",
+        "pub fn validated(&self) -> &[ValidatedOffer]",
+        "pub(crate) fn projector_state(&self) -> &P::State",
+        "let out = P::project(&admitted, self.collect(&edges));",
+        "debug_assert!(!interface.project_has_state)",
+        "runtime_context_offer_allowed_core",
+        "runtime_record_dependency_core",
+        "runtime_promote_offer_key_core",
+        "runtime_validated_offer_for_has_valid_owner",
+        "runtime_dependency_has_valid_provider",
         "self.record_dependencies(id, &edges)",
         "!runtime_fact_id_eq_core(fact_id(&bytes), id)",
         "P::encode(&item) != bytes",
-        "if !runtime_fact_id_eq_core(P::update_owner(update), id)",
-        "self.promoted_offers.push((id, addr))",
+        "if !runtime_projector_update_owner_gate_core(projected_id, P::update_owner(update))",
+        "self.ensure_projector_updates_owned(id, &updates)?",
+        "self.promote_valid_offers_for(id, &edges)",
+        "runtime_promote_offer_key_core",
         "P::decode(&emitted.bytes)",
     ] {
         assert!(
@@ -878,6 +903,10 @@ fn engine_turn_play_proof_status_is_honest() {
             "engine file is missing verified-kernel/runtime detail {required:?}"
         );
     }
+    assert!(
+        !engine.contains("pub fn projector_state(&self) -> &P::State"),
+        "engine must not expose generic projector state publicly"
+    );
 
     let play = source_text(&root.join("src/core/play_unproven.rs"));
     for forbidden in [
@@ -984,6 +1013,8 @@ fn link_project_verified_kernel_is_running_code() {
         "pub fn project_link_core",
         "pub fn extract_link_core",
         "child_extraction_offer_and_need_same_root",
+        "valid_child_requires_declared_parent_context",
+        "valid_child_projection_uses_declared_context_and_emits_self_offer",
         "valid_projection_statement_equals_extracted_offer",
         "valid_child_requires_validated_same_root_parent",
         "link_chain_to_anchor",
@@ -1253,7 +1284,7 @@ fn link_fact_family_contracts_are_strict_and_role_local() {
         "flush_fact",
         "project_one",
         "Context",
-        "Offer<Validated>",
+        "ValidatedOffer",
     ] {
         assert!(
             !api.contains(forbidden),
@@ -1276,7 +1307,7 @@ fn link_fact_family_contracts_are_strict_and_role_local() {
         "LinkState",
         "Validity",
         "Context",
-        "Offer<Validated>",
+        "ValidatedOffer",
         ".project(",
     ] {
         assert!(
@@ -1296,6 +1327,7 @@ fn link_fact_family_contracts_are_strict_and_role_local() {
         "fn decode(",
         "fn extract(",
         "fn project(",
+        "ctx.has_offer_from(parent, LINK, &valid_link_key(parent, root))",
     ] {
         assert!(
             project.contains(required),

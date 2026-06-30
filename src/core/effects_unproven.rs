@@ -8,7 +8,7 @@
 //!       `effect_payloads_carry_no_validated_state`.
 //! - [x] Safety: effect results carry only untrusted bytes, ids, and addresses.
 //!       Verified below by `effect_payloads_carry_no_validated_state`.
-//! - [x] Safety: `Validity`, `Context`, and `Offer<Validated>` never cross the
+//! - [x] Safety: `Validity`, `Context`, and `ValidatedOffer` never cross the
 //!       helper boundary in an effect payload. Verified below by
 //!       `effect_payloads_carry_no_validated_state`.
 //! Imported theorem checklist:

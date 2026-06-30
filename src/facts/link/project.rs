@@ -15,8 +15,8 @@
 //!   3. EXTRACT. Roots assert `valid_link(self,self)`; children assert
 //!      `valid_link(self,root)` and need `valid_link(parent,root)`; malformed
 //!      links assert nothing.
-//!   4. CONTEXT. A child may validate only from exact validated parent/root
-//!      context.
+//!   4. CONTEXT. A child may validate only from exact owner-sensitive parent/root
+//!      context whose offer owner is the declared `prev` fact.
 //!   5. PROJECT. A valid projection promotes only its own statement and emits no
 //!      raw facts.
 //!   6. STATE. Projection updates only this link id's read-model entry.
@@ -64,13 +64,13 @@
 //!       invalid. Verified below in this file.
 //! - [x] Safety: starter validity rule: a root (`prev=None`) is valid; a child is
 //!       valid exactly when validated context contains
-//!       `valid_link(parent_id, root_id)` for the child's declared parent and
-//!       root/domain ids. Verified below in this file.
+//!       `valid_link(parent_id, root_id)` owned by the child's declared parent
+//!       fact. Verified below in this file.
 //! - [x] Safety: same-root/domain preservation: a child is valid only when its
 //!       claimed root/domain matches the validated parent statement it depends on,
 //!       and the child's promoted self-offer carries that same root/domain.
 //!       Verified below in this file.
-//! - [x] Safety: proof-facing statement-to-owner: every validated link offer at
+//! - [x] Safety: Verus-visible statement-to-owner: every validated link offer at
 //!       `valid_link_key(link_id, root_id)` was promoted from a valid link fact
 //!       whose owner is `link_id` and whose asserted offer address is the same
 //!       link/root statement. Verified below by
@@ -94,7 +94,7 @@
 //!       `child_projected_ids_are_parent_plus_self`.
 //! - [x] Safety: no emitted-fact authority leak: link projection emits no new raw
 //!       facts. Verified below in this file.
-//! - [x] Safety: proof-facing chain preservation with core: using `core::engine`
+//! - [x] Safety: Verus-visible chain preservation with core: using `core::engine`
 //!       and `core::play` provenance, a supplied valid same-root link chain and
 //!       its validated statements remain backed by a replay state satisfying the
 //!       engine invariant; no theorem here claims anchor uniqueness or derives
@@ -102,12 +102,12 @@
 //!       Verified below by `root_link_chain_to_anchor`,
 //!       `child_extends_link_chain`, and
 //!       `replay_preserves_supplied_link_chain_to_anchor`.
-//! - [x] Safety: proof-facing transitive link validity over recorded core
+//! - [x] Safety: Verus-visible transitive link validity over recorded core
 //!       dependencies: for any supplied same-root link chain whose child-parent
 //!       dependencies are recorded by core, every link id in the chain is valid
 //!       and each child depends on a validated same-root parent offer. Verified
 //!       below by `core_recorded_link_chain_has_only_valid_links`.
-//! - [x] Safety: proof-facing derivable transitive link validity: for any
+//! - [x] Safety: Verus-visible derivable transitive link validity: for any
 //!       decoded-link world, if a link recursively derives through its declared
 //!       `prev/root` fields and core-recorded dependency edges to a root, then
 //!       that derivation's head and every recursively reached ancestor are valid
@@ -119,19 +119,20 @@
 //! - [x] `core::offer`: asserted edge constructors and match addresses have fixed
 //!       meaning. Proven in
 //!       `src/core/offer_unproven.rs::asserted_edge_address_shape`.
-//! - [x] `core::typestate`: `Context::has_offer` is exact validated-offer lookup.
-//!       Proven in `src/core/typestate.rs::context_lookup_exact`.
-//! - [x] `core::engine`: proof-facing context/promotion gates relate context
+//! - [x] `core::typestate`: `Context::has_offer_from` is exact owner-sensitive
+//!       validated-offer lookup. Proven in
+//!       `src/core/typestate.rs::context_lookup_exact`.
+//! - [x] `core::engine`: Verus-visible context/promotion gates relate context
 //!       offers to valid owners. Proven in
 //!       `src/core/engine_unproven.rs::engine_transition_preserves_validated_context_provenance`
 //!       and `src/core/engine_unproven.rs::engine_transition_trace_preserves_invariant`.
-//! - [x] `core::engine`: the proof-facing engine model exposes statement
+//! - [x] `core::engine`: the Verus-visible engine model exposes statement
 //!       provenance for a validated offer. Proven in
 //!       `src/core/engine_unproven.rs::engine_validated_offer_for_has_valid_owner`.
-//! - [x] `core::engine`: the proof-facing engine model exposes dependency
+//! - [x] `core::engine`: the Verus-visible engine model exposes dependency
 //!       provenance for recorded consumer/provider edges. Proven in
 //!       `src/core/engine_unproven.rs::engine_dependency_edge_has_valid_provider`.
-//! - [x] `core::play`: proof-facing replay traces preserve engine validity.
+//! - [x] `core::play`: Verus-visible replay traces preserve engine validity.
 //!       Proven in `src/core/play_unproven.rs::replay_reports_engine_validity`.
 //! Local theorem checklist:
 //! - [x] Local link same-root extraction/projection kernel. Proven below by
@@ -143,7 +144,9 @@
 //!       `codec_layout_rejects_truncation`,
 //!       `codec_layout_rejects_extra_bytes`,
 //!       `child_extraction_offer_and_need_same_root`,
+//!       `valid_child_requires_declared_parent_context`,
 //!       `valid_child_requires_validated_same_root_parent`, and
+//!       `valid_child_projection_uses_declared_context_and_emits_self_offer`,
 //!       `valid_projection_statement_equals_extracted_offer`.
 //! - [x] Local link sequence composition step. Proven below by
 //!       `root_link_chain_to_anchor`, `child_extends_link_chain`, and
@@ -161,7 +164,7 @@
 //!       `singleton_projected_ids_are_exact`,
 //!       `child_projected_ids_are_parent_plus_self`, and
 //!       `link_emitted_fact_count_core`.
-//! - [x] Link/core supplied-chain preservation over the proof-facing replay
+//! - [x] Link/core supplied-chain preservation over the Verus-visible replay
 //!       model. Proven below by
 //!       `replay_preserves_supplied_link_chain_to_anchor`.
 //! - [x] Link/core transitive validity over recorded dependencies. Proven below
@@ -188,7 +191,7 @@
 //!   the current fact only: root case records self/root/depth/length/id-count;
 //!   child case appends the current child id to the already-projected complete
 //!   same-root parent entry, increments counters, and records `self` as the
-//!   modeled head. Runtime id-vector construction routes through proof-facing
+//!   modeled head. Runtime id-vector construction routes through Verus-visible
 //!   `[self]` and `parent + [self]` helpers.
 //! - Prove the statement-to-owner lemma from `link_edges`, `valid_link_key`,
 //!   content addressing, and the core engine validated-offer provenance theorem.
@@ -204,14 +207,14 @@
 //!   `prev=None, root=None`; child derivations must name a decoded parent,
 //!   preserve root/domain id, carry a core-recorded dependency to the parent's
 //!   statement, and recursively derive the parent.
-
-// Reader map:
-// - Vocabulary defines the runtime and proof-facing nouns.
-// - Spec models define intended meaning.
-// - Executable kernels prove running proof-facing implementations.
-// - Lemmas expose reusable theorem facts.
-// - Runtime implementation routes real Rust behavior through the kernels.
-// - Wiring and boundary code connects link semantics to the generic projector.
+//!
+//! Reader map:
+//! - Vocabulary defines the runtime and Verus-visible nouns.
+//! - Spec models define intended meaning.
+//! - Executable kernels prove running Verus-visible implementations.
+//! - Lemmas expose reusable theorem facts.
+//! - Runtime implementation routes real Rust behavior through the kernels.
+//! - Wiring and boundary code connects link semantics to the generic projector.
 use std::collections::BTreeMap;
 
 use crate::core::admit::Admitted;
@@ -223,13 +226,13 @@ use vstd::prelude::*;
 
 // === Vocabulary ===
 //
-// Role: establish the runtime and proof-facing nouns before making claims.
+// Role: establish the runtime and Verus-visible nouns before making claims.
 // Invariants covered: none directly; this is the language every later
 // invariant uses.
 // Phase: naming. Readers see what a link, projected entry, statement, and
 // root/child/malformed shape mean before reading models or proofs.
 // Correctness narrative: later claims are only understandable because every
-// runtime object has a small proof-facing counterpart.
+// runtime object has a small Verus-visible counterpart.
 
 // Runtime Surface.
 //
@@ -245,7 +248,7 @@ pub const LINK_CONTENT_BYTES: usize = 40;
 /// tag | has_prev | prev[32] | has_root | root[32] | content[40].
 pub const LINK_WIRE_BYTES: usize = 107;
 /// The single match namespace.
-pub const LINK: Role = Role("link");
+pub const LINK: Role = Role(1);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
@@ -274,8 +277,8 @@ pub struct LinkState {
 
 pub struct LinkUpdate {
     pub id: FactId,
+    pub link: Link,
     pub validity: Validity,
-    pub projected: ProjectedLink,
 }
 
 pub struct LinkProjector;
@@ -562,8 +565,8 @@ pub closed spec fn link_statement_addr_core(
 //
 // A root link is self-authorizing: it promotes `valid_link(self, self)`. A
 // child link is not self-authorizing: it may promote `valid_link(self, root)`
-// only when validated context already contains `valid_link(parent, root)`.
-// Malformed links promote nothing.
+// only when validated context already contains `valid_link(parent, root)` owned
+// by the declared parent fact. Malformed links promote nothing.
 //
 // This section covers the CONTEXT, PROJECT, malformed-shape, and same-root
 // preservation invariants. It is a model section, so it does not prove runtime
@@ -572,7 +575,7 @@ pub closed spec fn link_statement_addr_core(
 
 pub closed spec fn projection_spec(
     link: LinkCore,
-    parent_validated_same_root: bool,
+    declared_parent_context: bool,
 ) -> LinkProjectionCore {
     match link_shape_spec(link) {
         LinkShapeCore::Root => LinkProjectionCore {
@@ -581,7 +584,7 @@ pub closed spec fn projection_spec(
             statement: link_statement_spec(link.self_id, link.self_id),
         },
         LinkShapeCore::Child(_parent, root) => {
-            if parent_validated_same_root {
+            if declared_parent_context {
                 LinkProjectionCore {
                     validity: ValidityCore::Valid,
                     update_owner: link.self_id,
@@ -1134,7 +1137,7 @@ pub closed spec fn projected_report_spec(
 //
 // Role: implement the spec models as verified executable functions.
 // Invariants covered: the same invariant slices as the model layer, now tied
-// to running proof-facing code.
+// to running Verus-visible code.
 // Phase: implementation proof. These are the bridge from abstract meaning to
 // code that runtime/tests actually call.
 // Correctness narrative: runtime correctness does not rest on specs alone;
@@ -1244,7 +1247,7 @@ pub fn link_update_apply_core(
 // segmentation, byte appending, and canonical byte construction. Rejection
 // lemmas sit nearby because malformed byte handling is part of the same story.
 //
-// This section is what binds runtime `FactId` computation to proof-facing
+// This section is what binds runtime `FactId` computation to Verus-visible
 // `Link` semantics.
 
 pub fn codec_flag_core(id: MaybeIdCore) -> (flag: u8)
@@ -1537,8 +1540,8 @@ pub fn projected_report_core(
 // Projection Validity Kernel.
 //
 // This is the executable implementation of the projection validity model.
-// Runtime projection calls this function after converting the context lookup
-// into `parent_validated_same_root`.
+// Runtime projection calls this function after converting the owner-sensitive
+// context lookup into `declared_parent_context`.
 //
 // The important guarantee is not just that the returned validity is correct.
 // When the result is valid, the promoted statement is exactly the offer exposed
@@ -1549,10 +1552,10 @@ pub fn projected_report_core(
 
 pub fn project_link_core(
     link: LinkCore,
-    parent_validated_same_root: bool,
+    declared_parent_context: bool,
 ) -> (projection: LinkProjectionCore)
     ensures
-        projection == projection_spec(link, parent_validated_same_root),
+        projection == projection_spec(link, declared_parent_context),
         projection.update_owner == link.self_id,
         is_root(link) ==> (
             projection.validity == ValidityCore::Valid
@@ -1562,7 +1565,7 @@ pub fn project_link_core(
             projection.validity == ValidityCore::Invalid
                 && projection.statement == MaybeStatementCore::None
         ),
-        projection.validity == ValidityCore::Valid && is_child(link) ==> parent_validated_same_root,
+        projection.validity == ValidityCore::Valid && is_child(link) ==> declared_parent_context,
         projection.validity == ValidityCore::Valid ==> projection.statement == extraction_spec(link).offer,
         projection.validity == ValidityCore::Valid ==> projection.statement != MaybeStatementCore::None,
 {
@@ -1573,7 +1576,7 @@ pub fn project_link_core(
             statement: link_statement_core(link.self_id, link.self_id),
         },
         LinkShapeCore::Child(_parent, root) => {
-            if parent_validated_same_root {
+            if declared_parent_context {
                 LinkProjectionCore {
                     validity: ValidityCore::Valid,
                     update_owner: link.self_id,
@@ -1635,9 +1638,9 @@ pub proof fn root_projection_emits_self_root(link: LinkCore)
 //
 // Projection updates are owned by the projected link id.
 
-pub proof fn projection_update_owner_is_self(link: LinkCore, parent_validated_same_root: bool)
+pub proof fn projection_update_owner_is_self(link: LinkCore, declared_parent_context: bool)
     ensures
-        projection_spec(link, parent_validated_same_root).update_owner == link.self_id,
+        projection_spec(link, declared_parent_context).update_owner == link.self_id,
 {
 }
 
@@ -2039,12 +2042,12 @@ pub proof fn child_extraction_offer_and_need_same_root(
 
 pub proof fn valid_projection_statement_owned_by_projected_link(
     link: LinkCore,
-    parent_validated_same_root: bool,
+    declared_parent_context: bool,
 )
     requires
-        projection_spec(link, parent_validated_same_root).validity == ValidityCore::Valid,
+        projection_spec(link, declared_parent_context).validity == ValidityCore::Valid,
     ensures
-        match projection_spec(link, parent_validated_same_root).statement {
+        match projection_spec(link, declared_parent_context).statement {
             MaybeStatementCore::Some(statement) => statement.link_id == link.self_id,
             MaybeStatementCore::None => false,
         },
@@ -2053,13 +2056,13 @@ pub proof fn valid_projection_statement_owned_by_projected_link(
 
 pub proof fn valid_projection_statement_to_owner_and_root(
     link: LinkCore,
-    parent_validated_same_root: bool,
+    declared_parent_context: bool,
 )
     requires
-        projection_spec(link, parent_validated_same_root).validity == ValidityCore::Valid,
+        projection_spec(link, declared_parent_context).validity == ValidityCore::Valid,
     ensures
         match (
-            projection_spec(link, parent_validated_same_root).statement,
+            projection_spec(link, declared_parent_context).statement,
             extraction_spec(link).offer,
         ) {
             (MaybeStatementCore::Some(projected), MaybeStatementCore::Some(extracted)) => {
@@ -2101,12 +2104,12 @@ pub proof fn validated_link_offer_statement_to_owner_from_engine(
 //
 // Malformed shapes are invalid and extract no edges.
 
-pub proof fn malformed_projection_is_invalid(link: LinkCore, parent_validated_same_root: bool)
+pub proof fn malformed_projection_is_invalid(link: LinkCore, declared_parent_context: bool)
     requires
         is_malformed(link),
     ensures
-        projection_spec(link, parent_validated_same_root).validity == ValidityCore::Invalid,
-        projection_spec(link, parent_validated_same_root).statement == MaybeStatementCore::None,
+        projection_spec(link, declared_parent_context).validity == ValidityCore::Invalid,
+        projection_spec(link, declared_parent_context).statement == MaybeStatementCore::None,
 {
 }
 
@@ -2153,25 +2156,85 @@ pub proof fn complete_child_report_requires_complete_same_root_parent(
 
 pub proof fn valid_child_requires_validated_same_root_parent(
     link: LinkCore,
-    parent_validated_same_root: bool,
+    declared_parent_context: bool,
 )
     requires
         is_child(link),
-        projection_spec(link, parent_validated_same_root).validity == ValidityCore::Valid,
+        projection_spec(link, declared_parent_context).validity == ValidityCore::Valid,
     ensures
-        parent_validated_same_root,
+        declared_parent_context,
+{
+}
+
+pub proof fn valid_child_requires_declared_parent_context(
+    link: LinkCore,
+    declared_parent_context: bool,
+)
+    requires
+        is_child(link),
+        projection_spec(link, declared_parent_context).validity == ValidityCore::Valid,
+    ensures
+        declared_parent_context,
+{
+}
+
+pub proof fn valid_child_projection_uses_declared_context_and_emits_self_offer(
+    self_id: IdCore,
+    parent_id: IdCore,
+    root_id: IdCore,
+    declared_parent_context: bool,
+)
+    requires
+        projection_spec(
+            LinkCore {
+                self_id,
+                prev: MaybeIdCore::Some(parent_id),
+                root: MaybeIdCore::Some(root_id),
+            },
+            declared_parent_context,
+        ).validity == ValidityCore::Valid,
+    ensures
+        declared_parent_context,
+        extraction_spec(LinkCore {
+            self_id,
+            prev: MaybeIdCore::Some(parent_id),
+            root: MaybeIdCore::Some(root_id),
+        }).need == MaybeStatementCore::Some(LinkStatementCore {
+            link_id: parent_id,
+            root_id,
+        }),
+        extraction_spec(LinkCore {
+            self_id,
+            prev: MaybeIdCore::Some(parent_id),
+            root: MaybeIdCore::Some(root_id),
+        }).offer == MaybeStatementCore::Some(LinkStatementCore {
+            link_id: self_id,
+            root_id,
+        }),
+        projection_spec(
+            LinkCore {
+                self_id,
+                prev: MaybeIdCore::Some(parent_id),
+                root: MaybeIdCore::Some(root_id),
+            },
+            declared_parent_context,
+        ).statement == extraction_spec(LinkCore {
+            self_id,
+            prev: MaybeIdCore::Some(parent_id),
+            root: MaybeIdCore::Some(root_id),
+        }).offer,
 {
 }
 
 pub proof fn valid_projection_statement_equals_extracted_offer(
     link: LinkCore,
-    parent_validated_same_root: bool,
+    declared_parent_context: bool,
 )
     requires
-        projection_spec(link, parent_validated_same_root).validity == ValidityCore::Valid,
+        projection_spec(link, declared_parent_context).validity == ValidityCore::Valid,
     ensures
-        projection_spec(link, parent_validated_same_root).statement == extraction_spec(link).offer,
-        projection_spec(link, parent_validated_same_root).statement != MaybeStatementCore::None,
+        projection_spec(link, declared_parent_context).statement == extraction_spec(link).offer,
+        projection_spec(link, declared_parent_context).statement != MaybeStatementCore::None,
 {
 }
 
@@ -2330,16 +2393,13 @@ pub fn valid_link_key(link_id: FactId, root_id: FactId) -> Key {
 pub fn link_project_decision(
     id: FactId,
     l: &Link,
-    parent_validated_same_root: bool,
+    declared_parent_context: bool,
 ) -> LinkProjectionCore {
-    project_link_core(
-        link_core_for(id, l.prev, l.root),
-        parent_validated_same_root,
-    )
+    project_link_core(link_core_for(id, l.prev, l.root), declared_parent_context)
 }
 
-pub fn link_project_validity(l: &Link, parent_validated_same_root: bool) -> Validity {
-    let projection = link_project_decision(link_id(l), l, parent_validated_same_root);
+pub fn link_project_validity(l: &Link, declared_parent_context: bool) -> Validity {
+    let projection = link_project_decision(link_id(l), l, declared_parent_context);
     validity_from_core(projection.validity)
 }
 
@@ -2467,7 +2527,7 @@ fn is_zero_id_slot(bytes: &[u8]) -> bool {
 // === Wiring And Boundary ===
 //
 // Role: connect the fact-family implementation to the generic `Projector`
-// trait and convert runtime ids/enums to proof-facing ids/enums.
+// trait and convert runtime ids/enums to Verus-visible ids/enums.
 // Invariants covered: no emitted-fact authority leak, update ownership,
 // context-gated projection, and runtime/proof boundary consistency.
 // Phase: integration.
@@ -2482,7 +2542,7 @@ fn is_zero_id_slot(bytes: &[u8]) -> bool {
 // update behavior.
 //
 // The methods should stay thin. Their job is to route runtime values through
-// the named kernels above, convert proof-facing results back into runtime
+// the named kernels above, convert Verus-visible results back into runtime
 // values, and avoid adding hidden authority at the boundary.
 //
 // This section closes the correctness narrative: the earlier models and
@@ -2569,21 +2629,22 @@ impl Projector for LinkProjector {
         link_edges(l)
     }
 
-    fn project(item: &Admitted<Link>, ctx: Context, st: &LinkState) -> ProjectOutcome<LinkUpdate> {
-        let parent_validated_same_root = match (item.item().prev, item.item().root) {
-            (Some(parent), Some(root)) => ctx.has_offer(LINK, &valid_link_key(parent, root)),
+    fn project(item: &Admitted<Link>, ctx: Context) -> ProjectOutcome<LinkUpdate> {
+        let declared_parent_context = match (item.item().prev, item.item().root) {
+            (Some(parent), Some(root)) => {
+                ctx.has_offer_from(parent, LINK, &valid_link_key(parent, root))
+            }
             _ => false,
         };
-        let projection = link_project_decision(item.id(), item.item(), parent_validated_same_root);
+        let projection = link_project_decision(item.id(), item.item(), declared_parent_context);
         let validity = validity_from_core(projection.validity);
-        let projected = projected_link_state(item.id(), item.item(), validity, st);
         ProjectOutcome {
             validity,
             emitted: Vec::with_capacity(link_emitted_fact_count_core()),
             updates: vec![LinkUpdate {
                 id: core_to_fact_id(projection.update_owner),
+                link: item.item().clone(),
                 validity,
-                projected,
             }],
         }
     }
@@ -2606,7 +2667,8 @@ impl Projector for LinkProjector {
             st.seen.insert(seen_key, update.validity);
         }
         if decision.insert_projected {
-            st.projected.insert(projected_key, update.projected);
+            let projected = projected_link_state(update.id, &update.link, update.validity, st);
+            st.projected.insert(projected_key, projected);
         }
     }
 }
@@ -2614,9 +2676,9 @@ impl Projector for LinkProjector {
 // Runtime Bridge Helpers.
 //
 // Runtime code uses `[u8; 32]` fact ids and core typestates. The proof kernels
-// use small proof-facing ids and enums. These conversions keep that boundary
+// use small Verus-visible ids and enums. These conversions keep that boundary
 // explicit and local to this file.
-// Keeps proof-facing representation changes contained in this file.
+// Keeps Verus-visible representation changes contained in this file.
 
 fn chunk_u64(id: &FactId, offset: usize) -> u64 {
     u64::from_le_bytes([
@@ -2721,39 +2783,42 @@ mod tests {
     fn apply_update_is_insert_ignore_by_link_id() {
         let owner = id(b"owner");
         let unrelated = id(b"unrelated");
-        let first_projected = projected(owner, vec![owner]);
-        let replacement_projected = ProjectedLink {
-            complete: false,
-            root: owner,
-            depth: 99,
-            length: 99,
-            ids: vec![id(b"replacement")],
+        let owner_link = Link {
+            content: fixed_link_content(0, "owner"),
+            prev: None,
+            root: None,
         };
-        let unrelated_projected = projected(unrelated, vec![unrelated]);
+        let unrelated_link = Link {
+            content: fixed_link_content(0, "unrelated"),
+            prev: None,
+            root: None,
+        };
+        let first_projected = projected(owner, vec![owner]);
+        let unrelated_projected = incomplete_projected_link(unrelated, &unrelated_link);
         let mut state = LinkState::default();
 
         <LinkProjector as Projector>::apply_update(
             &mut state,
             LinkUpdate {
                 id: unrelated,
+                link: unrelated_link,
                 validity: Validity::Invalid,
-                projected: unrelated_projected.clone(),
             },
         );
         <LinkProjector as Projector>::apply_update(
             &mut state,
             LinkUpdate {
                 id: owner,
+                link: owner_link.clone(),
                 validity: Validity::Valid,
-                projected: first_projected.clone(),
             },
         );
         <LinkProjector as Projector>::apply_update(
             &mut state,
             LinkUpdate {
                 id: owner,
+                link: owner_link,
                 validity: Validity::Invalid,
-                projected: replacement_projected,
             },
         );
 
