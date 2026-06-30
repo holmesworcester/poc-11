@@ -22,7 +22,7 @@
 //! - [x] Safety: this module is re-export-only; it adds no behavior to prove.
 //!       Enforced by source-contract tests.
 //! Imported theorem checklist:
-//! - [x] `facts::link::project` owns link-family semantics and proof-facing
+//! - [x] `facts::link::project` owns link-family semantics and Verus-visible
 //!       supplied-chain link/core preservation plus derivable-chain transitive
 //!       validity. Proven in
 //!       `src/facts/link/project.rs::replay_preserves_supplied_link_chain_to_anchor`

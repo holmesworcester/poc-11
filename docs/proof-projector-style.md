@@ -41,13 +41,13 @@ Each non-trivial proof projector should use this structure:
 6. A completion plan for open proof gaps, or no completion plan when every
    owned and imported proof item is checked.
 7. Runtime types near the top, so readers see the public surface early.
-8. Proof vocabulary after runtime types: proof-facing ids, statements,
+8. Proof vocabulary after runtime types: Verus-visible ids, statements,
    decisions, reports, and spec result structs.
 9. Numbered sections where each primary runtime function is followed by its
    proof handlers.
 10. Branch-specific helpers for root, child, malformed, complete-report, and
     incomplete-report paths when those paths have different proof obligations.
-11. Runtime bridge helpers for conversions between proof-facing and runtime
+11. Runtime bridge helpers for conversions between Verus-visible and runtime
     types.
 12. Tests ordered in the same narrative sequence as the file.
 
@@ -107,7 +107,7 @@ For the current link family, the policy should read like this:
 //!      no raw facts.
 //!   6. STATE. Projection updates only this link id's read-model entry.
 //!   7. COMPOSE. The local child step composes with core/replay provenance for
-//!      supplied proof-facing same-root chains.
+//!      supplied Verus-visible same-root chains.
 ```
 
 The checklist below the policy should remain concrete. Each invariant should
@@ -152,7 +152,7 @@ Subsections:
    - Projected Report Model
 
 === Executable Kernels ===
-Role: implement the spec models as verified running proof-facing functions.
+Role: implement the spec models as verified running Verus-visible functions.
 Subsections:
    - Report Helper Kernel
    - Construction Kernel
@@ -207,7 +207,7 @@ Tests
 ## Primary Functions And Handlers
 
 A section should lead with the runtime behavior or public semantic function.
-Put proof-facing handlers immediately below it.
+Put Verus-visible handlers immediately below it.
 
 Good shape:
 
@@ -283,7 +283,7 @@ core/replay proves validated-context provenance and closure
 ## Tests
 
 New or reorganized proof projector work should include realistic tests. The
-tests should exercise the runtime behavior that the proof-facing helpers claim
+tests should exercise the runtime behavior that the Verus-visible helpers claim
 to model.
 
 For link, keep tests ordered most-central first:

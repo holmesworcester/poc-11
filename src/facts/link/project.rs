@@ -41,7 +41,7 @@
 //! - [x] Safety: canonical link codec bridge: `LinkProjector::encode` delegates
 //!       to an executable Verus byte builder for
 //!       `tag | has_prev | prev[32]? | has_root | root[32]? | content`, the
-//!       proof-facing byte sequence preserves prev/root/content segments, and
+//!       Verus-visible byte sequence preserves prev/root/content segments, and
 //!       `LinkProjector::decode` delegates acceptance and prev/root/content
 //!       byte segmentation to the executable Verus decoder before converting
 //!       32-byte id segments into runtime `FactId`s. Verified below by
@@ -69,7 +69,7 @@
 //!       claimed root/domain matches the validated parent statement it depends on,
 //!       and the child's promoted self-offer carries that same root/domain.
 //!       Verified below in this file.
-//! - [x] Safety: proof-facing statement-to-owner: every validated link offer at
+//! - [x] Safety: Verus-visible statement-to-owner: every validated link offer at
 //!       `valid_link_key(link_id, root_id)` was promoted from a valid link fact
 //!       whose owner is `link_id` and whose asserted offer address is the same
 //!       link/root statement. Verified below by
@@ -93,7 +93,7 @@
 //!       `child_projected_ids_are_parent_plus_self`.
 //! - [x] Safety: no emitted-fact authority leak: link projection emits no new raw
 //!       facts. Verified below in this file.
-//! - [x] Safety: proof-facing chain preservation with core: using `core::engine`
+//! - [x] Safety: Verus-visible chain preservation with core: using `core::engine`
 //!       and `core::play` provenance, a supplied valid same-root link chain and
 //!       its validated statements remain backed by a replay state satisfying the
 //!       engine invariant; no theorem here claims anchor uniqueness or derives
@@ -101,12 +101,12 @@
 //!       Verified below by `root_link_chain_to_anchor`,
 //!       `child_extends_link_chain`, and
 //!       `replay_preserves_supplied_link_chain_to_anchor`.
-//! - [x] Safety: proof-facing transitive link validity over recorded core
+//! - [x] Safety: Verus-visible transitive link validity over recorded core
 //!       dependencies: for any supplied same-root link chain whose child-parent
 //!       dependencies are recorded by core, every link id in the chain is valid
 //!       and each child depends on a validated same-root parent offer. Verified
 //!       below by `core_recorded_link_chain_has_only_valid_links`.
-//! - [x] Safety: proof-facing derivable transitive link validity: for any
+//! - [x] Safety: Verus-visible derivable transitive link validity: for any
 //!       decoded-link world, if a link recursively derives through its declared
 //!       `prev/root` fields and core-recorded dependency edges to a root, then
 //!       that derivation's head and every recursively reached ancestor are valid
@@ -121,17 +121,17 @@
 //! - [x] `core::typestate`: `Context::has_offer_from` is exact owner-sensitive
 //!       validated-offer lookup. Proven in
 //!       `src/core/typestate_unproven.rs::context_lookup_exact`.
-//! - [x] `core::engine`: proof-facing context/promotion gates relate context
+//! - [x] `core::engine`: Verus-visible context/promotion gates relate context
 //!       offers to valid owners. Proven in
 //!       `src/core/engine_unproven.rs::engine_transition_preserves_validated_context_provenance`
 //!       and `src/core/engine_unproven.rs::engine_transition_trace_preserves_invariant`.
-//! - [x] `core::engine`: the proof-facing engine model exposes statement
+//! - [x] `core::engine`: the Verus-visible engine model exposes statement
 //!       provenance for a validated offer. Proven in
 //!       `src/core/engine_unproven.rs::engine_validated_offer_for_has_valid_owner`.
-//! - [x] `core::engine`: the proof-facing engine model exposes dependency
+//! - [x] `core::engine`: the Verus-visible engine model exposes dependency
 //!       provenance for recorded consumer/provider edges. Proven in
 //!       `src/core/engine_unproven.rs::engine_dependency_edge_has_valid_provider`.
-//! - [x] `core::play`: proof-facing replay traces preserve engine validity.
+//! - [x] `core::play`: Verus-visible replay traces preserve engine validity.
 //!       Proven in `src/core/play_unproven.rs::replay_reports_engine_validity`.
 //! Local theorem checklist:
 //! - [x] Local link same-root extraction/projection kernel. Proven below by
@@ -162,7 +162,7 @@
 //!       `singleton_projected_ids_are_exact`,
 //!       `child_projected_ids_are_parent_plus_self`, and
 //!       `link_emitted_fact_count_core`.
-//! - [x] Link/core supplied-chain preservation over the proof-facing replay
+//! - [x] Link/core supplied-chain preservation over the Verus-visible replay
 //!       model. Proven below by
 //!       `replay_preserves_supplied_link_chain_to_anchor`.
 //! - [x] Link/core transitive validity over recorded dependencies. Proven below
@@ -188,7 +188,7 @@
 //!   the current fact only: root case records self/root/depth/length/id-count;
 //!   child case appends the current child id to the already-projected complete
 //!   same-root parent entry, increments counters, and records `self` as the
-//!   modeled head. Runtime id-vector construction routes through proof-facing
+//!   modeled head. Runtime id-vector construction routes through Verus-visible
 //!   `[self]` and `parent + [self]` helpers.
 //! - Prove the statement-to-owner lemma from `link_edges`, `valid_link_key`,
 //!   content addressing, and the core engine validated-offer provenance theorem.
@@ -206,9 +206,9 @@
 //!   statement, and recursively derive the parent.
 //!
 //! Reader map:
-//! - Vocabulary defines the runtime and proof-facing nouns.
+//! - Vocabulary defines the runtime and Verus-visible nouns.
 //! - Spec models define intended meaning.
-//! - Executable kernels prove running proof-facing implementations.
+//! - Executable kernels prove running Verus-visible implementations.
 //! - Lemmas expose reusable theorem facts.
 //! - Runtime implementation routes real Rust behavior through the kernels.
 //! - Wiring and boundary code connects link semantics to the generic projector.
@@ -223,13 +223,13 @@ use vstd::prelude::*;
 
 // === Vocabulary ===
 //
-// Role: establish the runtime and proof-facing nouns before making claims.
+// Role: establish the runtime and Verus-visible nouns before making claims.
 // Invariants covered: none directly; this is the language every later
 // invariant uses.
 // Phase: naming. Readers see what a link, projected entry, statement, and
 // root/child/malformed shape mean before reading models or proofs.
 // Correctness narrative: later claims are only understandable because every
-// runtime object has a small proof-facing counterpart.
+// runtime object has a small Verus-visible counterpart.
 
 // Runtime Surface.
 //
@@ -1146,7 +1146,7 @@ pub closed spec fn projected_report_spec(
 //
 // Role: implement the spec models as verified executable functions.
 // Invariants covered: the same invariant slices as the model layer, now tied
-// to running proof-facing code.
+// to running Verus-visible code.
 // Phase: implementation proof. These are the bridge from abstract meaning to
 // code that runtime/tests actually call.
 // Correctness narrative: runtime correctness does not rest on specs alone;
@@ -1256,7 +1256,7 @@ pub fn link_update_apply_core(
 // segmentation, byte appending, and canonical byte construction. Rejection
 // lemmas sit nearby because malformed byte handling is part of the same story.
 //
-// This section is what binds runtime `FactId` computation to proof-facing
+// This section is what binds runtime `FactId` computation to Verus-visible
 // `Link` semantics.
 
 pub fn codec_flag_core(id: MaybeIdCore) -> (flag: u8)
@@ -2568,7 +2568,7 @@ fn optional_id_bytes(id: Option<FactId>) -> Vec<u8> {
 // === Wiring And Boundary ===
 //
 // Role: connect the fact-family implementation to the generic `Projector`
-// trait and convert runtime ids/enums to proof-facing ids/enums.
+// trait and convert runtime ids/enums to Verus-visible ids/enums.
 // Invariants covered: no emitted-fact authority leak, update ownership,
 // context-gated projection, and runtime/proof boundary consistency.
 // Phase: integration.
@@ -2583,7 +2583,7 @@ fn optional_id_bytes(id: Option<FactId>) -> Vec<u8> {
 // update behavior.
 //
 // The methods should stay thin. Their job is to route runtime values through
-// the named kernels above, convert proof-facing results back into runtime
+// the named kernels above, convert Verus-visible results back into runtime
 // values, and avoid adding hidden authority at the boundary.
 //
 // This section closes the correctness narrative: the earlier models and
@@ -2706,9 +2706,9 @@ impl Projector for LinkProjector {
 // Runtime Bridge Helpers.
 //
 // Runtime code uses `[u8; 32]` fact ids and core typestates. The proof kernels
-// use small proof-facing ids and enums. These conversions keep that boundary
+// use small Verus-visible ids and enums. These conversions keep that boundary
 // explicit and local to this file.
-// Keeps proof-facing representation changes contained in this file.
+// Keeps Verus-visible representation changes contained in this file.
 
 fn chunk_u64(id: &FactId, offset: usize) -> u64 {
     u64::from_le_bytes([

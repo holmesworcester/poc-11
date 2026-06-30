@@ -38,7 +38,7 @@
 //!       `src/core/offer_unproven.rs::validated_offer_core`,
 //!       `src/core/offer_unproven.rs::edge_kind_direction_exact`, and
 //!       `src/core/offer_unproven.rs::match_address_atoms_exact`.
-//! - [x] `core::engine`: proof-facing promotion authority for
+//! - [x] `core::engine`: Verus-visible promotion authority for
 //!       `Offer<Asserted>::validate`. Proven in
 //!       `src/core/engine_unproven.rs::engine_promotes_only_valid_owner_offers`.
 //! Proof strategy:
