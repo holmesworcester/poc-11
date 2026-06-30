@@ -13,11 +13,15 @@
 //! Owned invariant: edge representation and promotion shape.
 //! - [ ] Safety: asserted needs/offers are routing claims, not proof that their
 //!       owner is valid or authorized.
-//! - [x] Safety: matching depends only on `(role, scope, key)`; dependency
-//!       discovery cannot smuggle fact body data through the edge index.
-//!       Verified below in this file.
+//! - [x] Safety: role/key match atoms are exact value comparisons; dependency
+//!       discovery cannot smuggle fact body data through these fields. Verified
+//!       below in this file by `match_address_atoms_exact`. The scope-inclusive
+//!       `(role, scope, key)` gate is owned by `core::engine`.
+//! - [x] Safety: direction checks distinguish needs from offers exactly; engine
+//!       promotion can filter by this executable predicate. Verified below in
+//!       this file by `edge_kind_direction_exact`.
 //! - [ ] Safety: only offers, never needs, may be promoted to validated context.
-//!       This is an engine authority precondition, not an edge-shape theorem.
+//!       This is an engine authority theorem that imports the direction kernel.
 //! - [x] Safety: promotion preserves the asserted edge's address and metadata,
 //!       and attaches the offering fact id as the validated owner.
 //!       Verified below in this file.
@@ -26,7 +30,9 @@
 //! - [x] No imported theorem required for representation shape; local proofs are
 //!       `src/core/offer_unproven.rs::asserted_edge_address_shape`,
 //!       `src/core/offer_unproven.rs::validate_preserves_offer_address`, and
-//!       `src/core/offer_unproven.rs::validated_offer_typestate_only`.
+//!       `src/core/offer_unproven.rs::validated_offer_typestate_only`,
+//!       `src/core/offer_unproven.rs::edge_kind_direction_exact`, and
+//!       `src/core/offer_unproven.rs::match_address_atoms_exact`.
 //! - [x] `core::engine`: proof-facing promotion authority for
 //!       `Offer<Asserted>::validate`. Proven in
 //!       `src/core/engine_unproven.rs::engine_promotes_only_valid_owner_offers`.
@@ -64,6 +70,42 @@ pub enum PolarityCore {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BindingCore {
+    Forward,
+    LateBound,
+}
+
+/// The match namespace (poc-10's "role"). The toy uses one:
+/// [`crate::facts::link::LINK`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Role(pub u64);
+
+/// Match scope. The toy is single-scope; real families add workspace/etc.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Scope {
+    Local,
+}
+
+/// A concrete match address. For links it is a [`super::item::FactId`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Key(pub [u8; 32]);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EdgeKind {
+    Need,
+    Offer,
+}
+
+/// Additive (toy) vs suppressing (tombstones — Stage 2). The marker rides on the
+/// edge so the projector *proves* it, rather than a registration flag (§5).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Polarity {
+    Additive,
+    Suppressing,
+}
+
+/// Forward / closure-carried (toy) vs late-binding / reverse-keyed (Stage 2).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Binding {
     Forward,
     LateBound,
 }
@@ -112,6 +154,49 @@ pub closed spec fn validate_edge_spec(edge: TypedEdgeCore) -> TypedEdgeCore {
     TypedEdgeCore {
         layer: EdgeLayerCore::Validated,
         shape: validate_shape_spec(edge.shape),
+    }
+}
+
+pub closed spec fn role_eq(left: Role, right: Role) -> bool {
+    left.0 == right.0
+}
+
+pub closed spec fn scope_eq(left: Scope, right: Scope) -> bool {
+    match (left, right) {
+        (Scope::Local, Scope::Local) => true,
+    }
+}
+
+pub closed spec fn key_eq(left: Key, right: Key) -> bool {
+    left.0[0] == right.0[0] && left.0[1] == right.0[1] && left.0[2] == right.0[2]
+        && left.0[3] == right.0[3] && left.0[4] == right.0[4]
+        && left.0[5] == right.0[5] && left.0[6] == right.0[6]
+        && left.0[7] == right.0[7] && left.0[8] == right.0[8]
+        && left.0[9] == right.0[9] && left.0[10] == right.0[10]
+        && left.0[11] == right.0[11] && left.0[12] == right.0[12]
+        && left.0[13] == right.0[13] && left.0[14] == right.0[14]
+        && left.0[15] == right.0[15] && left.0[16] == right.0[16]
+        && left.0[17] == right.0[17] && left.0[18] == right.0[18]
+        && left.0[19] == right.0[19] && left.0[20] == right.0[20]
+        && left.0[21] == right.0[21] && left.0[22] == right.0[22]
+        && left.0[23] == right.0[23] && left.0[24] == right.0[24]
+        && left.0[25] == right.0[25] && left.0[26] == right.0[26]
+        && left.0[27] == right.0[27] && left.0[28] == right.0[28]
+        && left.0[29] == right.0[29] && left.0[30] == right.0[30]
+        && left.0[31] == right.0[31]
+}
+
+pub closed spec fn edge_kind_is_need(kind: EdgeKind) -> bool {
+    match kind {
+        EdgeKind::Need => true,
+        EdgeKind::Offer => false,
+    }
+}
+
+pub closed spec fn edge_kind_is_offer(kind: EdgeKind) -> bool {
+    match kind {
+        EdgeKind::Need => false,
+        EdgeKind::Offer => true,
     }
 }
 
@@ -174,6 +259,64 @@ pub fn validate_edge_core(edge: TypedEdgeCore) -> (validated: TypedEdgeCore)
     }
 }
 
+pub fn edge_kind_is_need_core(kind: EdgeKind) -> (is_need: bool)
+    ensures
+        is_need == edge_kind_is_need(kind),
+{
+    match kind {
+        EdgeKind::Need => true,
+        EdgeKind::Offer => false,
+    }
+}
+
+pub fn edge_kind_is_offer_core(kind: EdgeKind) -> (is_offer: bool)
+    ensures
+        is_offer == edge_kind_is_offer(kind),
+{
+    match kind {
+        EdgeKind::Need => false,
+        EdgeKind::Offer => true,
+    }
+}
+
+pub fn role_eq_core(left: Role, right: Role) -> (equal: bool)
+    ensures
+        equal == role_eq(left, right),
+{
+    left.0 == right.0
+}
+
+pub fn scope_eq_core(left: Scope, right: Scope) -> (equal: bool)
+    ensures
+        equal == scope_eq(left, right),
+{
+    match (left, right) {
+        (Scope::Local, Scope::Local) => true,
+    }
+}
+
+pub fn key_eq_core(left: Key, right: Key) -> (equal: bool)
+    ensures
+        equal == key_eq(left, right),
+{
+    left.0[0] == right.0[0] && left.0[1] == right.0[1] && left.0[2] == right.0[2]
+        && left.0[3] == right.0[3] && left.0[4] == right.0[4]
+        && left.0[5] == right.0[5] && left.0[6] == right.0[6]
+        && left.0[7] == right.0[7] && left.0[8] == right.0[8]
+        && left.0[9] == right.0[9] && left.0[10] == right.0[10]
+        && left.0[11] == right.0[11] && left.0[12] == right.0[12]
+        && left.0[13] == right.0[13] && left.0[14] == right.0[14]
+        && left.0[15] == right.0[15] && left.0[16] == right.0[16]
+        && left.0[17] == right.0[17] && left.0[18] == right.0[18]
+        && left.0[19] == right.0[19] && left.0[20] == right.0[20]
+        && left.0[21] == right.0[21] && left.0[22] == right.0[22]
+        && left.0[23] == right.0[23] && left.0[24] == right.0[24]
+        && left.0[25] == right.0[25] && left.0[26] == right.0[26]
+        && left.0[27] == right.0[27] && left.0[28] == right.0[28]
+        && left.0[29] == right.0[29] && left.0[30] == right.0[30]
+        && left.0[31] == right.0[31]
+}
+
 pub proof fn asserted_edge_address_shape(kind: EdgeKindCore)
     ensures
         asserted_edge_spec(kind).layer == EdgeLayerCore::Asserted,
@@ -203,6 +346,53 @@ pub proof fn validated_offer_typestate_only(shape: EdgeShapeCore)
             validate_edge_spec(edge).layer == EdgeLayerCore::Validated
                 && validate_edge_spec(edge).shape == shape
         }),
+{
+}
+
+pub proof fn edge_kind_direction_exact(kind: EdgeKind)
+    ensures
+        edge_kind_is_need(kind) == !edge_kind_is_offer(kind),
+{
+}
+
+pub proof fn match_address_atoms_exact(left_role: Role, right_role: Role, left_key: Key, right_key: Key)
+    ensures
+        role_eq(left_role, right_role) == (left_role.0 == right_role.0),
+        key_eq(left_key, right_key)
+            == (
+                left_key.0[0] == right_key.0[0]
+                    && left_key.0[1] == right_key.0[1]
+                    && left_key.0[2] == right_key.0[2]
+                    && left_key.0[3] == right_key.0[3]
+                    && left_key.0[4] == right_key.0[4]
+                    && left_key.0[5] == right_key.0[5]
+                    && left_key.0[6] == right_key.0[6]
+                    && left_key.0[7] == right_key.0[7]
+                    && left_key.0[8] == right_key.0[8]
+                    && left_key.0[9] == right_key.0[9]
+                    && left_key.0[10] == right_key.0[10]
+                    && left_key.0[11] == right_key.0[11]
+                    && left_key.0[12] == right_key.0[12]
+                    && left_key.0[13] == right_key.0[13]
+                    && left_key.0[14] == right_key.0[14]
+                    && left_key.0[15] == right_key.0[15]
+                    && left_key.0[16] == right_key.0[16]
+                    && left_key.0[17] == right_key.0[17]
+                    && left_key.0[18] == right_key.0[18]
+                    && left_key.0[19] == right_key.0[19]
+                    && left_key.0[20] == right_key.0[20]
+                    && left_key.0[21] == right_key.0[21]
+                    && left_key.0[22] == right_key.0[22]
+                    && left_key.0[23] == right_key.0[23]
+                    && left_key.0[24] == right_key.0[24]
+                    && left_key.0[25] == right_key.0[25]
+                    && left_key.0[26] == right_key.0[26]
+                    && left_key.0[27] == right_key.0[27]
+                    && left_key.0[28] == right_key.0[28]
+                    && left_key.0[29] == right_key.0[29]
+                    && left_key.0[30] == right_key.0[30]
+                    && left_key.0[31] == right_key.0[31]
+            ),
 {
 }
 
@@ -271,47 +461,12 @@ fn edge_shape_to_core<V>(edge: &Offer<V>) -> EdgeShapeCore {
     }
 }
 
-/// The match namespace (poc-10's "role"). The toy uses one: [`crate::facts::link::LINK`].
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
-pub struct Role(pub &'static str);
-
-/// Match scope. The toy is single-scope; real families add workspace/etc.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
-pub enum Scope {
-    Local,
-}
-
 impl Scope {
     pub fn as_str(self) -> &'static str {
         match self {
             Scope::Local => "local",
         }
     }
-}
-
-/// A concrete match address. For links it is a [`super::item::FactId`].
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
-pub struct Key(pub [u8; 32]);
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
-pub enum EdgeKind {
-    Need,
-    Offer,
-}
-
-/// Additive (toy) vs suppressing (tombstones — Stage 2). The marker rides on the
-/// edge so the projector *proves* it, rather than a registration flag (§5).
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
-pub enum Polarity {
-    Additive,
-    Suppressing,
-}
-
-/// Forward / closure-carried (toy) vs late-binding / reverse-keyed (Stage 2).
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
-pub enum Binding {
-    Forward,
-    LateBound,
 }
 
 /// One needs/offers edge, parameterized by validity. The toy emits only
@@ -382,10 +537,10 @@ impl Offer<Asserted> {
 
 impl<V> Offer<V> {
     pub fn is_need(&self) -> bool {
-        matches!(self.kind, EdgeKind::Need)
+        edge_kind_is_need_core(self.kind)
     }
     pub fn is_offer(&self) -> bool {
-        matches!(self.kind, EdgeKind::Offer)
+        edge_kind_is_offer_core(self.kind)
     }
 }
 
@@ -401,7 +556,7 @@ impl Offer<Validated> {
 mod tests {
     use super::*;
 
-    const TEST_ROLE: Role = Role("test");
+    const TEST_ROLE: Role = Role(100);
 
     fn key(byte: u8) -> Key {
         Key([byte; 32])

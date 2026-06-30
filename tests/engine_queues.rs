@@ -2,6 +2,7 @@ use linktoy::core::admit::admit;
 use linktoy::core::admit::Admitted;
 use linktoy::core::effects::{EffectRequest, EffectResult};
 use linktoy::core::engine::{EdgeAddr, EngineState, Storage};
+use linktoy::core::index::Index;
 use linktoy::core::item::{fact_id, FactId};
 use linktoy::core::offer::{Key, Offer, Role, Scope};
 use linktoy::core::projector::{EmittedFact, ProjectOutcome, Projector};
@@ -9,6 +10,7 @@ use linktoy::core::turn::{self, TurnOutcome};
 use linktoy::core::typestate::{Asserted, Context, Validity};
 use linktoy::facts::link::{valid_link_key, Link, LinkProjector, LINK};
 use linktoy::helpers::sqlite_unproven::SqliteIndex;
+use rusqlite::{params, Connection};
 
 fn temp_db() -> (tempfile::TempDir, String) {
     let dir = tempfile::tempdir().unwrap();
@@ -185,7 +187,7 @@ struct EmitState;
 
 struct EmitProjector;
 
-const EMIT: Role = Role("emit");
+const EMIT: Role = Role(10);
 
 impl Projector for EmitProjector {
     type Item = EmitItem;
@@ -266,6 +268,7 @@ fn emitted_facts_reenter_the_in_memory_worklist() {
 #[derive(Clone)]
 enum GateItem {
     NeedsRoleA { key: Key, offer: Key },
+    ProviderRoleA { key: Key },
     ProviderRoleB { key: Key },
     InvalidEmitter,
     Emitted,
@@ -282,8 +285,8 @@ struct GateUpdate {
     owner: FactId,
 }
 
-const GATE_A: Role = Role("gate-a");
-const GATE_B: Role = Role("gate-b");
+const GATE_A: Role = Role(20);
+const GATE_B: Role = Role(21);
 
 impl Projector for GateProjector {
     type Item = GateItem;
@@ -300,6 +303,10 @@ impl Projector for GateProjector {
             }
             GateItem::ProviderRoleB { key } => {
                 bytes.push(1);
+                bytes.extend_from_slice(&key.0);
+            }
+            GateItem::ProviderRoleA { key } => {
+                bytes.push(4);
                 bytes.extend_from_slice(&key.0);
             }
             GateItem::InvalidEmitter => {
@@ -324,6 +331,7 @@ impl Projector for GateProjector {
             GateItem::NeedsRoleA { key, offer } => {
                 vec![Offer::need(GATE_A, *key), Offer::offer(GATE_A, *offer)]
             }
+            GateItem::ProviderRoleA { key } => vec![Offer::offer(GATE_A, *key)],
             GateItem::ProviderRoleB { key } => vec![Offer::offer(GATE_B, *key)],
             GateItem::InvalidEmitter => vec![],
             GateItem::Emitted => vec![],
@@ -403,6 +411,105 @@ fn same_key_with_wrong_role_does_not_satisfy_verified_readiness() {
 }
 
 #[test]
+fn satisfied_needs_are_not_promoted_as_validated_offers() {
+    let needed_key = Key([31; 32]);
+    let own_offer = Key([32; 32]);
+    let mut engine = EngineState::<GateProjector>::new();
+    let provider = engine.admit_item(GateItem::ProviderRoleA { key: needed_key });
+    turn::drain(&mut engine, &EmptyStorage, 100).unwrap();
+
+    let needer = engine.admit_item(GateItem::NeedsRoleA {
+        key: needed_key,
+        offer: own_offer,
+    });
+    turn::drain(&mut engine, &EmptyStorage, 100).unwrap();
+
+    assert_eq!(engine.validity.get(&provider), Some(&Validity::Valid));
+    assert_eq!(engine.validity.get(&needer), Some(&Validity::Valid));
+    assert!(
+        engine
+            .validated
+            .iter()
+            .all(|offer| offer.kind == linktoy::core::offer::EdgeKind::Offer),
+        "engine must never promote asserted needs into validated context"
+    );
+    assert!(
+        engine
+            .validated
+            .iter()
+            .any(|offer| offer.owner() == needer && offer.role == GATE_A && offer.key == own_offer),
+        "valid needer should promote its own asserted offer"
+    );
+    assert!(
+        !engine.validated.iter().any(|offer| offer.owner() == needer
+            && offer.role == GATE_A
+            && offer.key == needed_key),
+        "validated context must not contain the needer's asserted need"
+    );
+}
+
+#[test]
+fn sqlite_edge_queries_keep_numeric_roles_separate() {
+    let (_dir, db) = temp_db();
+    let idx = SqliteIndex::open(&db).unwrap();
+    let key = Key([44; 32]);
+    let role_a_owner = [45; 32];
+    let role_b_owner = [46; 32];
+
+    idx.insert_asserted(role_a_owner, &[Offer::offer(GATE_A, key)], 1)
+        .unwrap();
+    idx.insert_asserted(role_b_owner, &[Offer::offer(GATE_B, key)], 2)
+        .unwrap();
+
+    assert_eq!(
+        idx.offers_for_key(GATE_A, Scope::Local, &key).unwrap(),
+        vec![role_a_owner]
+    );
+    assert_eq!(
+        idx.offers_for_key(GATE_B, Scope::Local, &key).unwrap(),
+        vec![role_b_owner]
+    );
+}
+
+#[test]
+fn sqlite_open_migrates_legacy_string_link_role_rows() {
+    let (_dir, db) = temp_db();
+    let key = Key([47; 32]);
+    let owner = [48; 32];
+    {
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch(
+            r#"
+            CREATE TABLE edges (
+                owner    BLOB    NOT NULL,
+                kind     INTEGER NOT NULL,
+                role     TEXT    NOT NULL,
+                scope    TEXT    NOT NULL,
+                mkey     BLOB    NOT NULL,
+                polarity INTEGER NOT NULL,
+                binding  INTEGER NOT NULL,
+                PRIMARY KEY (owner, kind, role, scope, mkey)
+            );
+            "#,
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO edges (owner, kind, role, scope, mkey, polarity, binding)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![&owner[..], 1i64, "link", "local", &key.0[..], 0i64, 0i64],
+        )
+        .unwrap();
+    }
+
+    let idx = SqliteIndex::open(&db).unwrap();
+
+    assert_eq!(
+        idx.offers_for_key(LINK, Scope::Local, &key).unwrap(),
+        vec![owner]
+    );
+}
+
+#[test]
 fn child_with_wrong_root_domain_does_not_validate() {
     let (_dir, db) = temp_db();
     let idx = SqliteIndex::open(&db).unwrap();
@@ -460,7 +567,7 @@ struct BadUpdate {
     owner: FactId,
 }
 
-const BAD_UPDATE: Role = Role("bad-update");
+const BAD_UPDATE: Role = Role(30);
 
 impl Projector for BadUpdateProjector {
     type Item = BadUpdateItem;

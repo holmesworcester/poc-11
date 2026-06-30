@@ -240,7 +240,7 @@ use vstd::prelude::*;
 /// Wire tag distinguishing a link fact from other frames on the network.
 pub const TAG_LINK: u8 = 0x01;
 /// The single match namespace.
-pub const LINK: Role = Role("link");
+pub const LINK: Role = Role(1);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {

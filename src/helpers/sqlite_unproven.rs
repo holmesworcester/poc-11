@@ -22,7 +22,7 @@ CREATE INDEX IF NOT EXISTS facts_by_ts ON facts (ts, id);
 CREATE TABLE IF NOT EXISTS edges (
     owner    BLOB    NOT NULL,
     kind     INTEGER NOT NULL,          -- 0 = need, 1 = offer
-    role     TEXT    NOT NULL,
+    role     INTEGER NOT NULL,
     scope    TEXT    NOT NULL,
     mkey     BLOB    NOT NULL,          -- match address (= a FactId for links)
     polarity INTEGER NOT NULL,
@@ -45,6 +45,7 @@ impl SqliteIndex {
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;")
             .map_err(stringify)?;
         conn.execute_batch(SCHEMA).map_err(stringify)?;
+        migrate_legacy_roles(&conn)?;
         Ok(Self { conn })
     }
 
@@ -78,13 +79,16 @@ impl SqliteIndex {
             .conn
             .prepare(
                 "SELECT owner FROM edges
-                 WHERE role=?1 AND scope=?2 AND mkey=?3 AND kind=?4 ORDER BY owner",
+                 WHERE (role=?1 OR role=?2) AND scope=?3 AND mkey=?4 AND kind=?5 ORDER BY owner",
             )
             .map_err(stringify)?;
+        let role_num = role.0 as i64;
+        let role_text = role.0.to_string();
         let rows = stmt
-            .query_map(params![role.0, scope.as_str(), &key.0[..], kind], |r| {
-                r.get::<_, Vec<u8>>(0)
-            })
+            .query_map(
+                params![role_num, role_text, scope.as_str(), &key.0[..], kind],
+                |r| r.get::<_, Vec<u8>>(0),
+            )
             .map_err(stringify)?;
         let mut out = vec![];
         for row in rows {
@@ -92,6 +96,17 @@ impl SqliteIndex {
         }
         Ok(out)
     }
+}
+
+fn migrate_legacy_roles(conn: &Connection) -> Result<(), String> {
+    // Before roles became proof-friendly numeric tags, the runnable toy stored
+    // the single link role as the string "link".
+    conn.execute(
+        "UPDATE OR IGNORE edges SET role=?1 WHERE role=?2",
+        params![crate::facts::link::LINK.0 as i64, "link"],
+    )
+    .map_err(stringify)?;
+    Ok(())
 }
 
 fn stringify<E: std::fmt::Display>(e: E) -> String {
@@ -126,7 +141,7 @@ impl Index for SqliteIndex {
                     params![
                         &owner[..],
                         kind_code(e.kind),
-                        e.role.0,
+                        e.role.0 as i64,
                         e.scope.as_str(),
                         &e.key.0[..],
                         e.polarity as i64,

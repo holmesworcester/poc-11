@@ -17,6 +17,9 @@
 //! Imported theorem checklist:
 //! - [x] `core::offer`: only validated offers have type `Offer<Validated>`.
 //!       Proven in `src/core/offer_unproven.rs::validated_offer_typestate_only`.
+//! - [x] `core::offer`: owner-sensitive context lookup uses exact role/key
+//!       comparison kernels. Proven in
+//!       `src/core/offer_unproven.rs::match_address_atoms_exact`.
 //! - [x] `core::engine`: in the abstract transition helper model, every
 //!       validated offer placed into context has a valid owner. Proven in
 //!       `src/core/engine_unproven.rs::engine_context_offers_have_valid_owners`.
@@ -28,9 +31,10 @@
 //! - Prove `Context::from` preserves exactly the validated offer vector supplied
 //!   by the engine.
 //! - Prove context lookups are pure membership queries over owner/role/key in
-//!   that vector; storage and fact bodies are not available.
+//!   that vector, using `core::offer` equality kernels for role/key; storage and
+//!   fact bodies are not available.
 use super::item::FactId;
-use super::offer::{Key, Offer, Role};
+use super::offer::{key_eq_core, role_eq_core, Key, Offer, Role};
 use vstd::prelude::*;
 
 verus! {
@@ -146,17 +150,22 @@ impl Context {
 
     /// "Is this exact owner/key statement validated?"
     pub fn has_offer_from(&self, owner: FactId, role: Role, key: &Key) -> bool {
-        self.offers
-            .iter()
-            .any(|o| context_lookup_core(o.owner() == owner, o.role == role, &o.key == key).matched)
+        self.offers.iter().any(|o| {
+            context_lookup_core(
+                o.owner() == owner,
+                role_eq_core(o.role, role),
+                key_eq_core(o.key, *key),
+            )
+            .matched
+        })
     }
 
     /// "Is the offer on `key` validated?" This is a presence query only; fact
     /// families that depend on a specific provider should call `has_offer_from`.
     pub fn has_offer(&self, role: Role, key: &Key) -> bool {
-        self.offers
-            .iter()
-            .any(|o| context_lookup_core(true, o.role == role, &o.key == key).matched)
+        self.offers.iter().any(|o| {
+            context_lookup_core(true, role_eq_core(o.role, role), key_eq_core(o.key, *key)).matched
+        })
     }
 }
 
@@ -174,8 +183,8 @@ mod tests {
     use super::*;
     use crate::core::offer::{Key, Offer};
 
-    const ROLE: Role = Role("role");
-    const OTHER_ROLE: Role = Role("other");
+    const ROLE: Role = Role(200);
+    const OTHER_ROLE: Role = Role(201);
 
     fn key(byte: u8) -> Key {
         Key([byte; 32])

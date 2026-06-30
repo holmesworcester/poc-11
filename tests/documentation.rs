@@ -555,6 +555,10 @@ fn proof_target_files_have_verus_invariant_checklists() {
         "Safety: abstract transition helper coverage: raw bytes returned in",
         "Safety: the concrete runtime `EngineState` Vec-backed implementation",
         "Safety: runtime id queue scheduling uses Verus-verified bytewise fact-id",
+        "Safety: runtime address matching for readiness checks",
+        "runtime_edge_addr_eq_core",
+        "Safety: runtime projector state updates are applied only when",
+        "runtime_projector_update_owner_gate_core",
         "runtime_enqueue_id_core",
         "unproved HashMap/HashSet/VecDeque refinement layer",
         "reject any update whose owner is not the",
@@ -564,6 +568,8 @@ fn proof_target_files_have_verus_invariant_checklists() {
         "`src/core/item_unproven.rs::fact_id_content_address`",
         "`core::offer`: asserted-to-validated promotion preserves edge address",
         "`src/core/offer_unproven.rs::validate_preserves_offer_address`",
+        "`src/core/offer_unproven.rs::edge_kind_direction_exact`",
+        "`src/core/offer_unproven.rs::match_address_atoms_exact`",
         "`src/core/engine_unproven.rs::engine_transition_preserves_validated_context_provenance`",
         "Proof strategy:",
     ] {
@@ -576,13 +582,16 @@ fn proof_target_files_have_verus_invariant_checklists() {
     let offer = normalize_whitespace(&source_text(&root.join("src/core/offer_unproven.rs")));
     for required in [
         "Owned invariant: edge representation and promotion shape",
-        "Safety: matching depends only on `(role, scope, key)`",
+        "Safety: role/key match atoms are exact value comparisons",
+        "Safety: direction checks distinguish needs from offers exactly",
         "Verified below in this file",
         "Safety: promotion preserves the asserted edge's address and metadata",
         "and attaches the offering fact id as the validated owner",
         "src/core/offer_unproven.rs::asserted_edge_address_shape",
         "src/core/offer_unproven.rs::validate_preserves_offer_address",
         "src/core/offer_unproven.rs::validated_offer_typestate_only",
+        "src/core/offer_unproven.rs::edge_kind_direction_exact",
+        "src/core/offer_unproven.rs::match_address_atoms_exact",
     ] {
         assert!(
             offer.contains(required),
@@ -741,7 +750,8 @@ fn typestate_verified_kernel_is_running_code() {
 
     for required in [
         "context_shape_core()",
-        "context_lookup_core(o.owner() == owner, o.role == role, &o.key == key).matched",
+        "role_eq_core(o.role, role)",
+        "key_eq_core(o.key, *key)",
         "pub fn has_offer_from(&self, owner: FactId, role: Role, key: &Key) -> bool",
     ] {
         assert!(
@@ -856,7 +866,7 @@ fn engine_turn_play_proof_status_is_honest() {
         "self.record_dependencies(id, &edges)",
         "!runtime_fact_id_eq_core(fact_id(&bytes), id)",
         "P::encode(&item) != bytes",
-        "if !runtime_fact_id_eq_core(P::update_owner(update), id)",
+        "if !runtime_projector_update_owner_gate_core(id, P::update_owner(update))",
         "self.promoted_offers.push((id, addr))",
         "P::decode(&emitted.bytes)",
     ] {
