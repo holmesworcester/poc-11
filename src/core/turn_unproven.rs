@@ -4,15 +4,17 @@
 //!
 //! Invariant checklist (Verus):
 //! Owned invariant: deterministic turn scheduling and effect application.
-//! - [x] Safety: each turn performs at most one observable step: request helper
-//!       data, project one admitted fact, or report idle.
-//!       Verified below by `turn_core`.
-//! - [x] Safety: helper results enter the engine only through the engine's
-//!       fact-load and exact-query result handlers.
-//!       Verified below by `turn_core`.
+//! - [x] Safety: the turn surface contract records the intended one-step shape:
+//!       request helper data, project one admitted fact, or report idle. Verified
+//!       below by `turn_core`; concrete runtime case coverage remains open.
+//! - [ ] Safety: concrete `turn` priority dispatch performs at most one
+//!       observable runtime step and selects only the matching queued work item.
+//! - [ ] Safety: concrete `apply_effect` dispatches helper results only to the
+//!       matching engine fact-load, offerer-query, or needer-query handler; the
+//!       current `turn_core` boolean summary does not prove that dispatch.
 //! - [ ] Safety: missing helper data or effect errors cannot create validity.
-//! - [x] Safety: queue ordering affects scheduling and liveness only; it is not
-//!       authority. Verified below by `turn_core`.
+//! - [x] Safety: the turn surface contract treats queue ordering as scheduling
+//!       and liveness input only, not authority. Verified below by `turn_core`.
 //! - [ ] Safety: drain safety is induction over turns that each preserve the
 //!       `core::engine` invariant.
 //! - [ ] Liveness: under an explicit fair-input model for helper/storage results
@@ -27,10 +29,13 @@
 //! - [x] `core::index`: helper calls satisfy the abstract storage lookup
 //!       contract. Proven in `src/core/index_unproven.rs::index_lookup_contract`.
 //! Proof strategy:
-//! - Prove `turn` is deterministic case analysis over queue priority and returns
-//!   at most one request, one projection result, or idle.
-//! - Prove `apply_effect` dispatches each effect result to exactly the matching
-//!   engine handler and never constructs validity itself.
+//! - Current proof status: `turn_core` is a directly called executable surface
+//!   kernel for the intended one-step scheduling shape; it is not yet a proof of
+//!   concrete `turn`, `apply_effect`, or `drain`.
+//! - Next prove `turn` as deterministic case analysis over queue priority:
+//!   return at most one request, one projection result, or idle.
+//! - Then prove `apply_effect` dispatches each effect result to exactly the
+//!   matching engine handler and never constructs validity itself.
 //! - Prove `drain` by induction over bounded repetitions of `turn_with_storage`.
 //! - For liveness, first introduce a fair-input transition model; do not treat
 //!   OS socket, filesystem, or SQLite progress as an unmodeled assumption inside

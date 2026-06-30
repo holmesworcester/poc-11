@@ -9,9 +9,11 @@
 //! - [ ] Safety: each implementation accepts exactly the canonical byte forms it
 //!       is willing to give semantic meaning. This must be proven by each fact
 //!       family.
-//! - [x] Safety: extraction and durability are content-pure: they depend on the
-//!       fact body, not storage, clocks, peers, or validation state.
-//!       Verified below in this file by the interface contract.
+//! - [x] Safety: the generic interface gives `extract` and `durable` no explicit
+//!       storage, clock, peer, or validation-state parameters. Verified below in
+//!       this file by the interface contract; each implementation still owns the
+//!       stronger semantic proof that extraction and durability are actually
+//!       content-pure.
 //! - [x] Safety: projection is confined to the admitted fact, validated context,
 //!       and the update records it returns. It receives no access to
 //!       family-private state, so interior mutability cannot bypass engine update
@@ -23,9 +25,13 @@
 //! Imported theorem checklist:
 //! - [x] `core::typestate`: `Context` contains only owner-bearing validated
 //!       offers. Proven in `src/core/typestate.rs::context_validated_only`.
-//! - [x] `core::admit`: projectors receive an `Admitted` token only after the
-//!       id/body relation has been established on the local admission path.
-//!       Proven in `src/core/admit_unproven.rs::admit_establishes_id_body`.
+//! - [x] `core::admit`: the local admission surface has no validated-state
+//!       authority. Proven in
+//!       `src/core/admit_unproven.rs::admission_surface_contract`.
+//! - [ ] `core::admit`: projectors receive an `Admitted` token only after the
+//!       concrete id/body relation has been established on the local admission
+//!       path. Owner: `src/core/admit_unproven.rs`, planned theorem
+//!       `admit_runtime_establishes_id_body`.
 //! - [ ] `core::engine`: projectors receive an `Admitted` token only after the
 //!       id/body relation has been established on in-memory and storage-loaded
 //!       paths. Owner: `src/core/engine_unproven.rs`, planned theorem
@@ -33,10 +39,12 @@
 //! - [x] Local projector interface confinement. Proven below by
 //!       `src/core/projector_unproven.rs::projector_interface_contract`.
 //! Proof strategy:
-//! - Verify this trait as a contract surface, then require each fact-family
-//!   implementation to prove codec canonicality, extraction exactness, durability
-//!   purity, projection semantics, update-owner exactness, and
-//!   update-application scope for its own item type.
+//! - Verify this trait as a contract surface only. It proves confinement by
+//!   signature; it does not prove every implementation's canonical codec,
+//!   extraction exactness, or durability semantics.
+//! - Require each fact-family implementation to prove codec canonicality,
+//!   extraction exactness, durability purity, projection semantics, update-owner
+//!   exactness, and update-application scope for its own item type.
 //! - Prove confinement by signature: no projector method receives storage, clock,
 //!   socket, filesystem, effect handles, or family-private state during
 //!   projection.

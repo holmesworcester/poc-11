@@ -5,18 +5,20 @@
 //! Owned invariant: fact-id meaning.
 //! - [x] Safety: a fact id is the content address of canonical fact bytes.
 //!       Verified below in this file as the public wrapper contract around the
-//!       crypto helper.
-//! - [x] Safety: crypto assumption: two different canonical byte strings do not
-//!       have the same fact id, and hashing the same bytes is deterministic.
-//!       Recorded below as the explicit trusted root assumption for Blake3.
+//!       crypto helper; this records the system meaning of the returned 32-byte
+//!       id, not a cryptographic reduction.
+//! - [ ] Safety: Blake3 is deterministic and collision-resistant for canonical
+//!       byte strings. This is an explicit trusted crypto assumption, recorded
+//!       by `fact_id_crypto_assumption`, not a Verus theorem for Blake3.
 //! Imported theorem checklist:
-//! - [x] No imported theorem required. This file is the root assumption for
-//!       content-addressed identity; local proof targets are
+//! - [x] No imported theorem required for the wrapper shape. This file records
+//!       the content-addressing trust boundary; local proof targets are
 //!       `src/core/item_unproven.rs::fact_id_content_address` and
 //!       `src/core/item_unproven.rs::fact_id_crypto_assumption`.
 //! Proof strategy:
-//! - Model `FactId` as a 32-byte value and `fact_id(bytes)` as an uninterpreted,
-//!   deterministic, collision-resistant function over canonical byte strings.
+//! - Model `FactId` as a 32-byte value and `fact_id(bytes)` as a trusted,
+//!   deterministic, collision-resistant helper over canonical byte strings.
+//!   Keep the collision-resistance claim labeled as a crypto assumption.
 //! - Treat hex parsing/formatting as an app-boundary representation of a
 //!   `FactId`; any theorem that needs identity uses the 32-byte id, not the
 //!   string representation.

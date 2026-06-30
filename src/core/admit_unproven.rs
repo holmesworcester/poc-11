@@ -6,36 +6,45 @@
 //!
 //! Invariant checklist (Verus):
 //! Owned invariant: new/local fact admission creates only asserted state.
-//! - [x] Safety: admission creates an `Admitted` token and asserted storage state
-//!       only; it creates no validity, validated offer, or validated context.
-//!       Verified below in this file by `admission_core` and
-//!       `admit_establishes_id_body`.
-//! - [x] Safety: the admitted token's id/body relation is derived from
-//!       `core::item` content addressing and the fact family's canonical encoder.
-//!       Verified below in this file by `admission_core` and
-//!       `admit_establishes_id_body`.
-//! - [x] Safety: stored asserted edges are exactly the fact family's extraction
-//!       output; extraction exactness is proved by the fact-family projector.
-//!       Verified below in this file by `admission_core`.
-//! - [x] Safety: fact bytes are requested to be written to durable storage only
-//!       when the fact-family durability predicate says this item is durable.
-//!       Verified below in this file by `admission_core`.
+//! - [x] Safety: the admission surface contract constructs no validity,
+//!       validated offer, or validated context; it only records the shape of an
+//!       asserted admission step. Verified below in this file by
+//!       `admission_core` and `admission_surface_contract`.
+//! - [ ] Safety: concrete `admit` composes `P::encode -> fact_id ->
+//!       P::extract -> insert_asserted/flush_fact -> Admitted` exactly, tying
+//!       the returned token, persisted asserted edges, optional durable byte
+//!       write, and computed id to the same concrete item.
+//! - [ ] Safety: stored asserted edges are exactly the selected fact family's
+//!       extraction output in the concrete `Index::insert_asserted` call; the
+//!       current `admission_core` boolean summary does not prove this runtime
+//!       relation.
+//! - [ ] Safety: fact bytes are requested to be written to durable storage only
+//!       when the fact-family durability predicate says this concrete item is
+//!       durable, and the bytes written are exactly `P::encode(item)`.
 //! Imported theorem checklist:
-//! - [x] `core::item`: fact ids are content addresses of canonical bytes. Proven
-//!       in `src/core/item_unproven.rs::fact_id_content_address`.
-//! - [x] `core::projector`: encoding, extraction, and durability are content-pure
-//!       for the selected fact family. Proven in
-//!       `src/core/projector_unproven.rs::projector_interface_contract`.
-//! - [x] `core::index`: storage writes preserve asserted facts/edges as discovery
-//!       data and do not create validated state. Proven in
-//!       `src/core/index_unproven.rs::index_asserted_only`.
+//! - [x] `core::item`: fact ids are the runtime wrapper's content-addressed id
+//!       contract, with collision resistance treated as the explicit crypto trust
+//!       boundary. Proven/recorded in
+//!       `src/core/item_unproven.rs::fact_id_content_address` and
+//!       `src/core/item_unproven.rs::fact_id_crypto_assumption`.
+//! - [ ] `core::projector`: the selected fact family's concrete encoder,
+//!       extraction, and durability predicates have the semantic meaning
+//!       admission needs. Owner: the fact-family projector file, for links
+//!       `src/facts/link/project.rs`.
+//! - [x] `core::index`: the core depends only on an abstract asserted-storage
+//!       contract, not a concrete SQLite proof. Proven as the abstract contract
+//!       in `src/core/index_unproven.rs::index_asserted_only`.
 //! Proof strategy:
-//! - Symbolically execute `admit`: compute bytes, compute id from bytes, compute
-//!   asserted edges from the item, request asserted-edge persistence, and request
-//!   a durable byte write only under `P::durable`.
-//! - Prove the returned token contains exactly the original item and computed id.
-//! - Prove by type inspection that this function constructs no `Validity`,
-//!   `Context`, or `ValidatedOffer`.
+//! - Current proof status: `admission_core` is a directly called executable
+//!   surface kernel. It records that admission is an asserted-state operation and
+//!   that durable byte writes are controlled by a boolean durability input.
+//! - Remaining proof work: move the concrete runtime sequence into a
+//!   proof-facing core that `admit` calls with the actual encoded bytes, id,
+//!   extracted edges, durability decision, and storage-write outcomes. Prove that
+//!   the `Admitted` token and storage calls all refer to that same item/id pair.
+//! - Keep this file's claim narrower until that composition proof exists:
+//!   admission has no validated-state authority, but exact concrete storage
+//!   effects are still open.
 use super::index::Index;
 use super::item::{fact_id, FactId};
 use super::projector::Projector;
@@ -45,10 +54,10 @@ verus! {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AdmissionCore {
-    pub id_from_canonical_bytes: bool,
-    pub token_contains_original_item: bool,
-    pub asserted_edges_from_extract: bool,
-    pub writes_fact_bytes: bool,
+    pub records_id_computation_step: bool,
+    pub records_token_construction_step: bool,
+    pub records_extraction_step: bool,
+    pub durable_write_requested: bool,
     pub creates_validity: bool,
     pub creates_context: bool,
     pub creates_validated_offer: bool,
@@ -56,10 +65,10 @@ pub struct AdmissionCore {
 
 pub closed spec fn admission_spec(durable: bool) -> AdmissionCore {
     AdmissionCore {
-        id_from_canonical_bytes: true,
-        token_contains_original_item: true,
-        asserted_edges_from_extract: true,
-        writes_fact_bytes: durable,
+        records_id_computation_step: true,
+        records_token_construction_step: true,
+        records_extraction_step: true,
+        durable_write_requested: durable,
         creates_validity: false,
         creates_context: false,
         creates_validated_offer: false,
@@ -69,31 +78,31 @@ pub closed spec fn admission_spec(durable: bool) -> AdmissionCore {
 pub fn admission_core(durable: bool) -> (admission: AdmissionCore)
     ensures
         admission == admission_spec(durable),
-        admission.id_from_canonical_bytes,
-        admission.token_contains_original_item,
-        admission.asserted_edges_from_extract,
-        admission.writes_fact_bytes == durable,
+        admission.records_id_computation_step,
+        admission.records_token_construction_step,
+        admission.records_extraction_step,
+        admission.durable_write_requested == durable,
         !admission.creates_validity,
         !admission.creates_context,
         !admission.creates_validated_offer,
 {
     AdmissionCore {
-        id_from_canonical_bytes: true,
-        token_contains_original_item: true,
-        asserted_edges_from_extract: true,
-        writes_fact_bytes: durable,
+        records_id_computation_step: true,
+        records_token_construction_step: true,
+        records_extraction_step: true,
+        durable_write_requested: durable,
         creates_validity: false,
         creates_context: false,
         creates_validated_offer: false,
     }
 }
 
-pub proof fn admit_establishes_id_body(durable: bool)
+pub proof fn admission_surface_contract(durable: bool)
     ensures
-        admission_spec(durable).id_from_canonical_bytes,
-        admission_spec(durable).token_contains_original_item,
-        admission_spec(durable).asserted_edges_from_extract,
-        admission_spec(durable).writes_fact_bytes == durable,
+        admission_spec(durable).records_id_computation_step,
+        admission_spec(durable).records_token_construction_step,
+        admission_spec(durable).records_extraction_step,
+        admission_spec(durable).durable_write_requested == durable,
         !admission_spec(durable).creates_validity,
         !admission_spec(durable).creates_context,
         !admission_spec(durable).creates_validated_offer,
@@ -136,14 +145,14 @@ pub fn admit<P: Projector>(
     let edges = P::extract(&item);
     let durable = P::durable(&item);
     let admission = admission_core(durable);
-    debug_assert!(admission.id_from_canonical_bytes);
-    debug_assert!(admission.token_contains_original_item);
-    debug_assert!(admission.asserted_edges_from_extract);
+    debug_assert!(admission.records_id_computation_step);
+    debug_assert!(admission.records_token_construction_step);
+    debug_assert!(admission.records_extraction_step);
     debug_assert!(!admission.creates_validity);
     debug_assert!(!admission.creates_context);
     debug_assert!(!admission.creates_validated_offer);
     idx.insert_asserted(id, &edges, ts)?;
-    if admission.writes_fact_bytes {
+    if admission.durable_write_requested {
         idx.flush_fact(id, &bytes, ts)?;
     }
     Ok(Admitted { item, id })

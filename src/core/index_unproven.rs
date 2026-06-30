@@ -3,24 +3,32 @@
 //!
 //! Invariant checklist (Verus):
 //! Owned invariant: durable storage lookup contract.
-//! - [x] Safety: loading a fact returns only bytes stored for the requested fact
-//!       id; the engine rechecks content addressing before admitting them to
-//!       memory. Verified below as the abstract lookup contract.
-//! - [x] Safety: need/offer queries return only owners with stored asserted edges
-//!       at the requested direction and match address.
-//!       Verified below as the abstract lookup contract.
-//! - [x] Safety: stored asserted edges remain discovery hints; storage never
-//!       creates `Validity`, `Context`, or `ValidatedOffer`. Verified below by
-//!       `index_asserted_only` and `index_lookup_discovery_only`.
+//! - [x] Safety: the core treats loaded facts only as candidate bytes for the
+//!       requested fact id; the engine must recheck content addressing before
+//!       admitting them to memory. Verified below as the abstract lookup
+//!       contract, not as a proof of SQLite behavior.
+//! - [x] Safety: the core treats need/offer query results only as candidate
+//!       owners for a requested direction and match address. Verified below as
+//!       the abstract lookup contract, not as a proof of SQLite behavior.
+//! - [x] Safety: asserted storage results remain discovery hints; the abstract
+//!       storage contract never creates `Validity`, `Context`, or
+//!       `ValidatedOffer`. Verified below by `index_asserted_only` and
+//!       `index_lookup_discovery_only`.
 //! - [x] Safety: window selection is only a replay seed choice; validity cannot
 //!       depend on recency, ordering, or inclusion in the window.
 //!       Verified below as the abstract lookup contract.
+//! - [ ] Safety: concrete `SqliteIndex` faithfully implements the abstract
+//!       lookup/write contract for fact bytes, asserted edge rows, reverse-key
+//!       lookups, and replay windows.
 //! Imported theorem checklist:
 //! - [x] `core::item`: callers can recheck loaded bytes against fact ids. Proven
 //!       in `src/core/item_unproven.rs::fact_id_content_address`.
 //! - [x] `core::offer`: asserted edge addresses and directions have fixed
 //!       meaning. Proven in
 //!       `src/core/offer_unproven.rs::asserted_edge_address_shape`.
+//! - [ ] `helpers::sqlite`: concrete SQLite storage refines this abstract
+//!       contract. Owner: `src/helpers/sqlite_unproven.rs`, planned theorem
+//!       `sqlite_index_refines_core_index_contract`.
 //! Proof strategy:
 //! - Treat `Index` as an abstract storage contract, not as a proof of SQLite.
 //! - Specify postconditions for each trait method: fact loads return candidate

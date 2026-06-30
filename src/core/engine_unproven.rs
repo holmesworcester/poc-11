@@ -102,10 +102,13 @@
 //! - [x] Local engine promotion/context gate shape. Proven below by
 //!       `src/core/engine_unproven.rs::engine_transition_preserves_validated_context_provenance`
 //!       and `src/core/engine_unproven.rs::engine_transition_trace_preserves_invariant`.
-//! - [x] `core::projector`: the selected fact family supplies canonical codec,
-//!       extraction, durability, projection contracts, and emitted bytes as raw
-//!       `EmittedFact` payloads. Proven in
-//!       `src/core/projector_unproven.rs::projector_interface_contract`.
+//! - [x] `core::projector`: the generic interface confines projectors to
+//!       admitted facts, validated context, inert updates, and raw emitted bytes.
+//!       Proven in `src/core/projector_unproven.rs::projector_interface_contract`.
+//! - [ ] Fact-family projector: the selected family supplies its concrete
+//!       canonical codec, extraction, durability, projection, and emitted-fact
+//!       semantics. Owner: the selected fact-family projector file, for links
+//!       `src/facts/link/project.rs`.
 //! Proof strategy:
 //! - Maintain the runtime Vec-backed state predicate over memory facts, asserted
 //!   edges, validity, validated offers, recorded dependencies, promoted offer

@@ -178,8 +178,8 @@ as if it were their own.
 
 | Owner | Responsibility |
 | --- | --- |
-| `core::item` | Fact-id meaning and crypto assumptions for content-addressed canonical bytes. |
-| `core::projector` | Generic fact-family interface contract: canonical codec, content-pure extraction/durability, confined projection. |
+| `core::item` | Fact-id wrapper meaning plus the explicit trusted crypto boundary for content-addressed canonical bytes. |
+| `core::projector` | Generic fact-family interface confinement; each fact family owns its concrete canonical codec, extraction, durability, and projection semantics. |
 | `facts::link::project` | Link-family implementation of the projector contract, local codec/extraction/projection kernels, projector-owned read-model state, Verus-visible supplied-chain preservation, and derivable same-root transitivity for the stylized link model. |
 | `core::offer` | Edge representation and the asserted-to-validated promotion shape. |
 | `core::typestate` | Proof-backed `Context` representation and exact validated-offer lookup shape. |

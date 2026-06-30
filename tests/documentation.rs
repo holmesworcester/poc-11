@@ -196,6 +196,9 @@ fn proof_plan_records_unproven_to_unsuffixed_migration_and_link_domain_theorem()
         "Do not put OS/socket/filesystem progress in a Verus invariant",
         "Each invariant has one proof owner",
         "`facts::link::project`",
+        "explicit trusted crypto boundary for content-addressed canonical bytes",
+        "Generic fact-family interface confinement",
+        "each fact family owns its concrete canonical codec",
         "In the current root/domain model, a root link (`prev=None, root=None`) is valid as `valid_link(self_id, self_id)`",
         "A child link is valid only when validated context contains `valid_link(parent_id, claimed_root_id)`",
         "Malformed `prev`/`root` combinations emit no edges and cannot validate",
@@ -633,18 +636,31 @@ fn proof_target_files_have_verus_invariant_checklists() {
     let admit = normalize_whitespace(&source_text(&root.join("src/core/admit_unproven.rs")));
     for required in [
         "Owned invariant: new/local fact admission creates only asserted state",
-        "Safety: admission creates an `Admitted` token and asserted storage state",
-        "creates no validity, validated offer, or validated context",
-        "Safety: the admitted token's id/body relation is derived from",
-        "`core::item` content addressing",
+        "Safety: the admission surface contract constructs no validity",
+        "admission_core` and `admission_surface_contract",
+        "Safety: concrete `admit` composes `P::encode -> fact_id ->",
+        "P::extract -> insert_asserted/flush_fact -> Admitted` exactly",
+        "current `admission_core` boolean summary does not prove this runtime",
         "`src/core/item_unproven.rs::fact_id_content_address`",
-        "extraction exactness is proved by the fact-family projector",
+        "the selected fact family's concrete encoder",
+        "admission has no validated-state authority",
         "Imported theorem checklist:",
         "Proof strategy:",
     ] {
         assert!(
             admit.contains(required),
             "core admission checklist is missing model invariant {required:?}"
+        );
+    }
+    for forbidden in [
+        "Safety: admission creates an `Admitted` token and asserted storage state",
+        "Safety: the admitted token's id/body relation is derived from",
+        "extraction exactness is proved by the fact-family projector",
+        "admit_establishes_id_body",
+    ] {
+        assert!(
+            !admit.contains(forbidden),
+            "core admission checklist must not retain overbroad claim {forbidden:?}"
         );
     }
 
@@ -717,6 +733,125 @@ fn proof_target_files_have_verus_invariant_checklists() {
         assert!(
             api.contains(required),
             "link API checklist is missing {required:?}"
+        );
+    }
+}
+
+#[test]
+fn core_checklists_mark_open_proof_boundaries_explicitly() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+
+    let admit = normalize_whitespace(&source_text(&root.join("src/core/admit_unproven.rs")));
+    for required in [
+        "- [ ] Safety: concrete `admit` composes",
+        "current `admission_core` boolean summary does not prove this runtime",
+        "admission_surface_contract",
+        "records_id_computation_step",
+        "durable_write_requested",
+    ] {
+        assert!(
+            admit.contains(required),
+            "admission checklist should mark open composition boundary {required:?}"
+        );
+    }
+    for forbidden in [
+        "admit_establishes_id_body",
+        "Safety: the admitted token's id/body relation is derived from",
+        "extraction exactness is proved by the fact-family projector",
+    ] {
+        assert!(
+            !admit.contains(forbidden),
+            "admission checklist should not retain overbroad claim {forbidden:?}"
+        );
+    }
+
+    let turn = normalize_whitespace(&source_text(&root.join("src/core/turn_unproven.rs")));
+    for required in [
+        "- [ ] Safety: concrete `apply_effect` dispatches helper results only",
+        "current `turn_core` boolean summary does not prove that dispatch",
+        "it is not yet a proof of",
+        "concrete `turn`, `apply_effect`, or `drain`",
+    ] {
+        assert!(
+            turn.contains(required),
+            "turn checklist should mark open runtime dispatch/drain boundary {required:?}"
+        );
+    }
+    assert!(
+        !turn.contains("helper results enter the engine only through the engine's"),
+        "turn checklist should not claim turn_core proves concrete effect dispatch"
+    );
+
+    let index = normalize_whitespace(&source_text(&root.join("src/core/index_unproven.rs")));
+    for required in [
+        "not as a proof of SQLite behavior",
+        "- [ ] Safety: concrete `SqliteIndex` faithfully implements the abstract",
+        "lookup/write contract for fact bytes",
+        "sqlite_index_refines_core_index_contract",
+    ] {
+        assert!(
+            index.contains(required),
+            "index checklist should mark SQLite refinement as open {required:?}"
+        );
+    }
+
+    let item = normalize_whitespace(&source_text(&root.join("src/core/item_unproven.rs")));
+    for required in [
+        "- [ ] Safety: Blake3 is deterministic and collision-resistant",
+        "not a Verus theorem for Blake3",
+        "explicit trusted crypto assumption",
+    ] {
+        assert!(
+            item.contains(required),
+            "item checklist should label crypto as a trust boundary {required:?}"
+        );
+    }
+
+    let projector =
+        normalize_whitespace(&source_text(&root.join("src/core/projector_unproven.rs")));
+    for required in [
+        "does not prove every implementation's canonical codec",
+        "- [ ] `core::admit`: projectors receive an `Admitted` token only after the",
+        "concrete id/body relation has been established",
+        "admit_runtime_establishes_id_body",
+    ] {
+        assert!(
+            projector.contains(required),
+            "projector checklist should separate interface confinement from implementation proofs {required:?}"
+        );
+    }
+
+    let engine = normalize_whitespace(&source_text(&root.join("src/core/engine_unproven.rs")));
+    for required in [
+        "`core::projector`: the generic interface confines projectors",
+        "- [ ] Fact-family projector: the selected family supplies its concrete",
+        "canonical codec, extraction, durability, projection, and emitted-fact",
+    ] {
+        assert!(
+            engine.contains(required),
+            "engine checklist should not import fact-family semantics from core::projector {required:?}"
+        );
+    }
+    assert!(
+        !engine.contains("the selected fact family supplies canonical codec"),
+        "engine checklist should not overstate the generic projector theorem"
+    );
+
+    let cli = normalize_whitespace(&source_text(&root.join("src/facts/link/cli_unproven.rs")));
+    assert!(
+        cli.contains("- [ ] `core::admit`: concrete CLI admission persists exactly"),
+        "link CLI checklist should mark concrete admission composition as open"
+    );
+
+    let plan = normalize_whitespace(&source_text(&root.join("docs/proof-plan.md")));
+    for required in [
+        "explicit trusted crypto boundary for content-addressed canonical bytes",
+        "Generic fact-family interface confinement",
+        "each fact family owns its concrete canonical codec",
+    ] {
+        assert!(
+            plan.contains(required),
+            "proof plan ownership table should preserve honest boundary {required:?}"
         );
     }
 }
@@ -843,13 +978,25 @@ fn index_effects_admit_verified_kernels_are_running_code() {
     for required in [
         "verus!",
         "pub fn admission_core",
-        "admit_establishes_id_body",
+        "admission_surface_contract",
         "admission_core(durable)",
-        "admission.writes_fact_bytes",
+        "records_id_computation_step",
+        "admission.durable_write_requested",
     ] {
         assert!(
             admit.contains(required),
             "admission file is missing verified-kernel/runtime detail {required:?}"
+        );
+    }
+    for forbidden in [
+        "admit_establishes_id_body",
+        "id_from_canonical_bytes",
+        "asserted_edges_from_extract",
+        "admission.writes_fact_bytes",
+    ] {
+        assert!(
+            !admit.contains(forbidden),
+            "admission file must not retain overclaiming surface name {forbidden:?}"
         );
     }
 }
