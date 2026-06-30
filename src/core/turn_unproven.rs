@@ -17,6 +17,9 @@
 //! - [x] Safety: missing helper data or effect errors cannot create validity:
 //!       missing loads are ignored, hash/canonicality failures return errors
 //!       before indexing, and query results enqueue candidate ids only.
+//! - [x] Safety: bounded drain reports whether the worklist reached idle or hit
+//!       the step limit with pending work. Runtime `drain_with_status` uses
+//!       `drain_outcome_core` and never reports a pending queue as drained.
 //! - [x] Safety: the turn surface contract treats queue ordering as scheduling
 //!       and liveness input only, not authority. Verified below by `turn_core`.
 //! - [ ] Safety: drain safety is induction over turns that each preserve the
@@ -41,8 +44,11 @@
 //! - `apply_effect` and `effect_dispatch_core` prove effect-result dispatch by
 //!   variant, while effect payload kernels keep validated state out of helper
 //!   results.
-//! - Prove `drain` next by induction over bounded repetitions of
-//!   `turn_with_storage`.
+//! - `drain_with_status` proves the runtime control boundary for bounded drains:
+//!   either a turn returns idle, or the max-step limit is reached and pending
+//!   work is reported as such.
+//! - Prove invariant preservation for `drain` next by induction over bounded
+//!   repetitions of `turn_with_storage`.
 //! - For liveness, first introduce a fair-input transition model; do not treat
 //!   OS socket, filesystem, or SQLite progress as an unmodeled assumption inside
 //!   the core proof.
@@ -94,6 +100,12 @@ pub enum EffectHandlerKindCore {
     EnqueueLoadedNeeders,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DrainOutcomeKindCore {
+    Drained,
+    StepLimitReached,
+}
+
 pub closed spec fn turn_spec() -> TurnCore {
     TurnCore {
         one_observable_step: true,
@@ -118,6 +130,14 @@ pub closed spec fn effect_dispatch_spec(result: EffectResultKindCore) -> EffectH
         EffectResultKindCore::FactLoaded => EffectHandlerKindCore::AdmitLoadedFact,
         EffectResultKindCore::OfferersLoaded => EffectHandlerKindCore::EnqueueLoadedOfferers,
         EffectResultKindCore::NeedersLoaded => EffectHandlerKindCore::EnqueueLoadedNeeders,
+    }
+}
+
+pub closed spec fn drain_outcome_spec(has_pending_work: bool) -> DrainOutcomeKindCore {
+    if has_pending_work {
+        DrainOutcomeKindCore::StepLimitReached
+    } else {
+        DrainOutcomeKindCore::Drained
     }
 }
 
@@ -167,6 +187,19 @@ pub fn effect_dispatch_core(result: EffectResultKindCore) -> (handler: EffectHan
     }
 }
 
+pub fn drain_outcome_core(has_pending_work: bool) -> (outcome: DrainOutcomeKindCore)
+    ensures
+        outcome == drain_outcome_spec(has_pending_work),
+        has_pending_work ==> outcome == DrainOutcomeKindCore::StepLimitReached,
+        !has_pending_work ==> outcome == DrainOutcomeKindCore::Drained,
+{
+    if has_pending_work {
+        DrainOutcomeKindCore::StepLimitReached
+    } else {
+        DrainOutcomeKindCore::Drained
+    }
+}
+
 pub proof fn turn_surface_contract()
     ensures
         turn_spec().one_observable_step,
@@ -186,6 +219,24 @@ pub enum TurnOutcome {
         validity: Option<Validity>,
     },
     Idle,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum DrainOutcome {
+    Drained { steps: usize },
+    StepLimitReached { steps: usize },
+}
+
+impl DrainOutcome {
+    pub fn steps(&self) -> usize {
+        match self {
+            DrainOutcome::Drained { steps } | DrainOutcome::StepLimitReached { steps } => *steps,
+        }
+    }
+
+    pub fn is_step_limit_reached(&self) -> bool {
+        matches!(self, DrainOutcome::StepLimitReached { .. })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -359,12 +410,30 @@ where
     P::Item: Clone,
     S: Storage + ?Sized,
 {
+    Ok(drain_with_status(engine, storage, max_steps)?.steps())
+}
+
+pub fn drain_with_status<P, S>(
+    engine: &mut EngineState<P>,
+    storage: &S,
+    max_steps: usize,
+) -> Result<DrainOutcome, String>
+where
+    P: Projector,
+    P::Item: Clone,
+    S: Storage + ?Sized,
+{
     let mut steps = 0;
     while steps < max_steps {
         if !turn_with_storage(engine, storage)? {
-            break;
+            let expected = drain_outcome_core(false);
+            debug_assert_eq!(expected, DrainOutcomeKindCore::Drained);
+            return Ok(DrainOutcome::Drained { steps });
         }
         steps += 1;
     }
-    Ok(steps)
+    match drain_outcome_core(engine.has_pending_work()) {
+        DrainOutcomeKindCore::Drained => Ok(DrainOutcome::Drained { steps }),
+        DrainOutcomeKindCore::StepLimitReached => Ok(DrainOutcome::StepLimitReached { steps }),
+    }
 }

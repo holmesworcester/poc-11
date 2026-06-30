@@ -21,15 +21,17 @@
 //! - [x] Safety: in the Verus-visible replay model, every accepted transition
 //!       trace reports only an engine state satisfying the validated-offer
 //!       invariant. Verified below by `replay_reports_engine_validity`.
-//! - [ ] Safety: concrete successful replay/wake results report the runtime
-//!       engine validity index after the work queue drains; bounded drain
-//!       exhaustion is an error. This depends on the future `core::turn`
-//!       drain-prefix theorem.
+//! - [x] Safety: concrete replay/wake reports the runtime engine validity index
+//!       only after `core::turn` reports that bounded drain reached idle; a
+//!       pending step-limit result is an error.
 //! - [ ] Safety: concrete drain-prefix soundness belongs to `core::engine` and
 //!       `core::turn`.
 //! - [ ] Safety: replay discovers the full dependency closure needed for
 //!       transitive validity.
 //! Imported theorem checklist:
+//! - [x] `core::turn`: bounded drain reports whether it reached idle or the
+//!       step limit. Proven in the running
+//!       `src/core/turn_unproven.rs::drain_with_status`.
 //! - [ ] `core::turn`: draining preserves the engine invariant and applies helper
 //!       results through the engine. Owner: `src/core/turn_unproven.rs`, planned
 //!       theorem `turn_preserves_engine_invariant`.
@@ -43,8 +45,8 @@
 //!   call drain, and report the resulting Vec-backed validity index.
 //! - Prove they do not directly write durable storage or construct validated
 //!   state.
-//! - Prove bounded exhaustion returns an error instead of reporting partial work
-//!   as complete.
+//! - Use `turn::drain_with_status` so bounded exhaustion returns an error instead
+//!   of reporting partial work as complete.
 
 use super::engine::{EngineState, ValidityIndex};
 use super::index::Index;
@@ -165,8 +167,8 @@ where
     }
 
     fn drain(&mut self) -> Result<usize, String> {
-        let steps = turn::drain(&mut self.engine, self.idx, self.max_steps)?;
-        if self.engine.has_pending_work() {
+        let outcome = turn::drain_with_status(&mut self.engine, self.idx, self.max_steps)?;
+        if outcome.is_step_limit_reached() {
             return Err(format!(
                 "replay did not drain within {} engine steps",
                 self.max_steps
@@ -175,7 +177,7 @@ where
         let report = replay_surface_core();
         debug_assert!(report.seeds_schedule_admission_only);
         debug_assert!(!report.rewrites_persisted_storage);
-        Ok(steps)
+        Ok(outcome.steps())
     }
 
     fn validity_for(&self, id: FactId) -> Result<Validity, String> {

@@ -214,7 +214,8 @@ fn proof_plan_records_unproven_to_unsuffixed_migration_and_link_domain_theorem()
         "The projection path now also calls Verus-verified kernels for validated-context gating",
         "Admission now runs through a single `AdmissionPlan`",
         "Turn dispatch and effect-result dispatch now run through concrete",
-        "Whole-drain composition still needs the same direct treatment",
+        "Bounded drain now reports whether it reached idle",
+        "Whole-drain invariant composition still needs the same direct treatment",
         "direct runtime proof showing concrete replay state supplies those decoded links",
         "The target composition theorem is",
         "core drain-prefix validated-context provenance",
@@ -780,7 +781,9 @@ fn core_checklists_mark_open_proof_boundaries_explicitly() {
         "- [x] Safety: concrete `apply_effect` dispatches helper results only",
         "Runtime `apply_effect` calls `effect_dispatch_core`",
         "missing loads are ignored",
-        "Prove `drain` next by induction",
+        "- [x] Safety: bounded drain reports whether the worklist reached idle",
+        "Runtime `drain_with_status` uses",
+        "Prove invariant preservation for `drain` next by induction",
     ] {
         assert!(
             turn.contains(required),
@@ -1123,9 +1126,12 @@ fn engine_turn_play_proof_status_is_honest() {
         "pub fn turn_core",
         "pub fn turn_dispatch_core",
         "pub fn effect_dispatch_core",
+        "pub fn drain_outcome_core",
         "pub enum EngineWork",
+        "pub enum DrainOutcome",
         "pub fn pop_next_work",
         "pub fn apply_work",
+        "pub fn drain_with_status",
         "turn_surface_contract",
         "effect_payload_core(",
         "index_contract_core()",
@@ -1141,7 +1147,8 @@ fn engine_turn_play_proof_status_is_honest() {
         "verus!",
         "pub fn replay_surface_core",
         "replay_report_surface_contract",
-        "drain-prefix theorem",
+        "src/core/turn_unproven.rs::drain_with_status",
+        "turn_preserves_engine_invariant",
     ] {
         assert!(
             play.contains(required),

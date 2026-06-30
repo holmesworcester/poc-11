@@ -39,8 +39,9 @@ the `_unproven` file until the whole file can be renamed.
   updates, promotion-key dedupe, and dependency recording. Admission now runs
   through a single `AdmissionPlan` used for storage effects and the returned
   token. Turn dispatch and effect-result dispatch now run through concrete
-  work/result-kind helpers. Whole-drain composition still needs the same direct
-  treatment.
+  work/result-kind helpers. Bounded drain now reports whether it reached idle or
+  hit the step limit with pending work. Whole-drain invariant composition still
+  needs the same direct treatment.
 - `src/facts/link/api_unproven.rs` contains storage-backed report helpers.
 - `src/facts/link/cli_unproven.rs` contains unproven app admission and formatting.
 - `src/helpers/*_unproven.rs` contains narrow trusted boundaries for crypto/hex,
@@ -91,10 +92,10 @@ Core proofs are about all possible fact families routed through the engine:
   promotion uniqueness for any allowed modeled transition prefix. Runtime
   `EngineState` records dependency edges when a valid projection consumes
   validated context and now uses Vec-backed stores/queues to match the proof
-  shape. Runtime id queue scheduling, admission planning, effect dispatch, and
-  the concrete projection helper gates are already backed by directly called
-  running helpers. The remaining core proof is to compose whole-drain transition
-  theorems with those running Vec-backed helpers.
+  shape. Runtime id queue scheduling, admission planning, effect dispatch,
+  bounded-drain status, and the concrete projection helper gates are already
+  backed by directly called running helpers. The remaining core proof is to
+  compose whole-drain invariant theorems with those running Vec-backed helpers.
 - Route dispatch is sound: decoded family tags select the right family projector,
   and malformed or unknown facts do not become valid.
 

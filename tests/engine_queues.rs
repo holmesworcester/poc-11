@@ -895,3 +895,38 @@ fn apply_effect_query_results_only_enqueue_candidates() {
     assert_eq!(engine.pending_project_len(), 2);
     assert!(engine.validated().is_empty());
 }
+
+#[test]
+fn drain_with_status_reports_drained_for_empty_worklist() {
+    let mut engine = EngineState::<LinkProjector>::new();
+
+    let outcome = turn::drain_with_status(&mut engine, &EmptyStorage, 0).unwrap();
+
+    assert_eq!(outcome, turn::DrainOutcome::Drained { steps: 0 });
+    assert!(!engine.has_pending_work());
+}
+
+#[test]
+fn drain_with_status_reports_drained_when_exact_step_limit_finishes_work() {
+    let mut engine = EngineState::<LinkProjector>::new();
+    engine.admit_item(link("root", None, None));
+
+    let outcome = turn::drain_with_status(&mut engine, &EmptyStorage, 2).unwrap();
+
+    assert_eq!(outcome, turn::DrainOutcome::Drained { steps: 2 });
+    assert!(!engine.has_pending_work());
+    assert_eq!(engine.validated().len(), 1);
+}
+
+#[test]
+fn drain_with_status_reports_step_limit_when_work_remains() {
+    let root_id = [81; 32];
+    let mut engine = EngineState::<LinkProjector>::new();
+    engine.admit_item(link("child", Some(root_id), Some(root_id)));
+
+    let outcome = turn::drain_with_status(&mut engine, &EmptyStorage, 1).unwrap();
+
+    assert_eq!(outcome, turn::DrainOutcome::StepLimitReached { steps: 1 });
+    assert!(engine.has_pending_work());
+    assert!(engine.validated().is_empty());
+}
