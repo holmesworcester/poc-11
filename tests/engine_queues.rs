@@ -10,7 +10,6 @@ use linktoy::core::turn::{self, TurnOutcome};
 use linktoy::core::typestate::{Asserted, Context, Validity};
 use linktoy::facts::link::{valid_link_key, Link, LinkProjector, LINK};
 use linktoy::helpers::sqlite_unproven::SqliteIndex;
-use rusqlite::{params, Connection};
 
 fn temp_db() -> (tempfile::TempDir, String) {
     let dir = tempfile::tempdir().unwrap();
@@ -468,44 +467,6 @@ fn sqlite_edge_queries_keep_numeric_roles_separate() {
     assert_eq!(
         idx.offers_for_key(GATE_B, Scope::Local, &key).unwrap(),
         vec![role_b_owner]
-    );
-}
-
-#[test]
-fn sqlite_open_migrates_legacy_string_link_role_rows() {
-    let (_dir, db) = temp_db();
-    let key = Key([47; 32]);
-    let owner = [48; 32];
-    {
-        let conn = Connection::open(&db).unwrap();
-        conn.execute_batch(
-            r#"
-            CREATE TABLE edges (
-                owner    BLOB    NOT NULL,
-                kind     INTEGER NOT NULL,
-                role     TEXT    NOT NULL,
-                scope    TEXT    NOT NULL,
-                mkey     BLOB    NOT NULL,
-                polarity INTEGER NOT NULL,
-                binding  INTEGER NOT NULL,
-                PRIMARY KEY (owner, kind, role, scope, mkey)
-            );
-            "#,
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO edges (owner, kind, role, scope, mkey, polarity, binding)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![&owner[..], 1i64, "link", "local", &key.0[..], 0i64, 0i64],
-        )
-        .unwrap();
-    }
-
-    let idx = SqliteIndex::open(&db).unwrap();
-
-    assert_eq!(
-        idx.offers_for_key(LINK, Scope::Local, &key).unwrap(),
-        vec![owner]
     );
 }
 

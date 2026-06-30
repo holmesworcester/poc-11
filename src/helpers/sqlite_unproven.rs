@@ -45,7 +45,6 @@ impl SqliteIndex {
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;")
             .map_err(stringify)?;
         conn.execute_batch(SCHEMA).map_err(stringify)?;
-        migrate_legacy_roles(&conn)?;
         Ok(Self { conn })
     }
 
@@ -79,14 +78,12 @@ impl SqliteIndex {
             .conn
             .prepare(
                 "SELECT owner FROM edges
-                 WHERE (role=?1 OR role=?2) AND scope=?3 AND mkey=?4 AND kind=?5 ORDER BY owner",
+                 WHERE role=?1 AND scope=?2 AND mkey=?3 AND kind=?4 ORDER BY owner",
             )
             .map_err(stringify)?;
-        let role_num = role.0 as i64;
-        let role_text = role.0.to_string();
         let rows = stmt
             .query_map(
-                params![role_num, role_text, scope.as_str(), &key.0[..], kind],
+                params![role.0 as i64, scope.as_str(), &key.0[..], kind],
                 |r| r.get::<_, Vec<u8>>(0),
             )
             .map_err(stringify)?;
@@ -96,17 +93,6 @@ impl SqliteIndex {
         }
         Ok(out)
     }
-}
-
-fn migrate_legacy_roles(conn: &Connection) -> Result<(), String> {
-    // Before roles became proof-friendly numeric tags, the runnable toy stored
-    // the single link role as the string "link".
-    conn.execute(
-        "UPDATE OR IGNORE edges SET role=?1 WHERE role=?2",
-        params![crate::facts::link::LINK.0 as i64, "link"],
-    )
-    .map_err(stringify)?;
-    Ok(())
 }
 
 fn stringify<E: std::fmt::Display>(e: E) -> String {
