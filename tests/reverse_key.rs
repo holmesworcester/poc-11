@@ -15,7 +15,7 @@ use linktoy::core::offer::{Key, Offer, Role, Scope};
 use linktoy::core::play::{replay, wake};
 use linktoy::core::projector::Projector;
 use linktoy::core::typestate::{Asserted, Validity};
-use linktoy::facts::link::{valid_link_key, Link, LinkProjector, LINK};
+use linktoy::facts::link::{fixed_link_content, valid_link_key, Link, LinkProjector, LINK};
 use linktoy::helpers::sqlite_unproven::SqliteIndex;
 
 fn open(dir: &tempfile::TempDir, name: &str) -> SqliteIndex {
@@ -29,13 +29,13 @@ fn out_of_order_child_before_parent_wakes_via_engine() {
 
     // The parent's id is content-addressed, so we can name it before authoring it.
     let root = Link {
-        content: b"root".to_vec(),
+        content: fixed_link_content(0, "root"),
         prev: None,
         root: None,
     };
     let root_id = fact_id(&LinkProjector::encode(&root));
     let child = Link {
-        content: b"child".to_vec(),
+        content: fixed_link_content(0, "child"),
         prev: Some(root_id),
         root: Some(root_id),
     };
@@ -124,13 +124,13 @@ impl Index for FakeIndex {
 #[test]
 fn replay_consumes_stored_edges_without_rewriting_index() {
     let root = Link {
-        content: b"root".to_vec(),
+        content: fixed_link_content(0, "root"),
         prev: None,
         root: None,
     };
     let root_id = fact_id(&LinkProjector::encode(&root));
     let child = Link {
-        content: b"child".to_vec(),
+        content: fixed_link_content(0, "child"),
         prev: Some(root_id),
         root: Some(root_id),
     };

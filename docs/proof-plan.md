@@ -96,10 +96,11 @@ Current link proof kernels live beside the running implementation in
 and ancestry mean:
 
 - Link bytes should decode canonically into the link semantic shape. The current
-  Verus model proves the proof-facing canonical byte sequence, accepted layout
-  shape, semantic flag/root relations, executable encode-byte construction,
-  executable decode-header acceptance/content-offset parsing, and malformed
-  tag/flag/truncation rejection. Runtime tests cover full `Vec<u8>` round trips.
+  Verus model proves the proof-facing canonical byte sequence, accepted fixed
+  layout shape, semantic flag/root relations, executable encode-byte
+  construction, executable decode-header acceptance with a fixed content offset,
+  and malformed tag/flag/length rejection. Runtime tests cover exact
+  fixed-width byte round trips and noncanonical absent-id padding rejection.
 - `link_id(link) == fact_id(encode(link))` is the runtime definition today; the
   runtime encoder delegates to the executable proof-facing byte builder.
 - Extraction emits exactly the self-offer for `valid_link(self_id, root_id)` and,
@@ -197,15 +198,26 @@ core drain-prefix validated-context provenance
 
 ## Stylized Link Model
 
-The current runnable toy uses only:
+The current runnable toy uses fixed-length fact fields only:
 
 ```text
-Link { prev: Option<FactId>, root: Option<FactId>, content: Vec<u8> }
+Link {
+  prev: Option<FactId>,
+  root: Option<FactId>,
+  content: [u8; 40],
+}
+
+wire = tag[1] | has_prev[1] | prev[32] | has_root[1] | root[32] | content[40]
 ```
 
+Absent `prev` and `root` slots are zero-filled and rejected if nonzero. The
+fixed `content` field is `timestamp_le[8] | label_digest[32]`, where
+`label_digest` is the fact id of the CLI label bytes. This keeps every link fact
+at one fixed width while preserving enough per-link entropy for tests and demos.
+
 That is enough to prove same-root parent transitivity, with `prev=None` and
-`root=None` as an anchor. Stronger protocol-shaped invariants still require the
-relationship fields being proved: parent-author, device, or admin-grant
+`root=None` as an anchor. Stronger protocol-shaped invariants still require
+additional fixed fields being proved: parent-author, device, or admin-grant
 relationships must be explicit link/fact fields before their preservation can be
 a link theorem.
 
@@ -259,9 +271,9 @@ fact families.
 2. **Link semantic shape.** Keep the child-carried root/domain id in the runnable
    link fact shape. Preserve `prev=None, root=None` anchors and explicitly allow
    multiple anchors.
-3. **Link codec proof.** Prove canonical encode/decode for the full link shape:
-   accepted bytes decode uniquely, malformed tag/flags/lengths are rejected, and
-   `decode(encode(link)) == link`.
+3. **Link codec proof.** Prove canonical encode/decode for the full fixed-width
+   link shape: accepted bytes decode uniquely, malformed tag/flags/lengths and
+   nonzero absent-id padding are rejected, and `decode(encode(link)) == link`.
 4. **Link extraction proof.** Prove extraction is context-free and exact:
    self-offer only for the link id, parent need only for `prev`, and any root or
    domain statement needed by projection is derivable from encoded link fields or

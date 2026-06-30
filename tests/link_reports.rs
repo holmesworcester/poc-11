@@ -5,7 +5,7 @@ use linktoy::core::item::{fact_id, FactId};
 use linktoy::core::offer::{Key, Offer, Role, Scope};
 use linktoy::core::projector::Projector;
 use linktoy::core::typestate::Asserted;
-use linktoy::facts::link::{chain_report, Link, LinkProjector};
+use linktoy::facts::link::{chain_report, fixed_link_content, Link, LinkProjector};
 
 struct ReportIndex {
     facts: HashMap<FactId, Vec<u8>>,
@@ -67,7 +67,7 @@ impl Index for ReportIndex {
 fn chain_report_missing_parent_is_incomplete_observation() {
     let missing_parent = [9; 32];
     let child = Link {
-        content: b"child".to_vec(),
+        content: fixed_link_content(0, "child"),
         prev: Some(missing_parent),
         root: Some(missing_parent),
     };

@@ -9,11 +9,20 @@ use linktoy::facts::link::project::{
     singleton_projected_ids_core, LinkCore, MaybeStatementCore, ParentReportCore, ValidityCore,
 };
 use linktoy::facts::link::{
-    link_edges, link_id, link_project_validity, valid_link_key, Link, LinkProjector, TAG_LINK,
+    fixed_link_content, link_edges, link_id, link_project_validity, valid_link_key, Link,
+    LinkProjector, LINK_WIRE_BYTES, TAG_LINK,
 };
 
 fn id(label: &[u8]) -> [u8; 32] {
     fact_id(label)
+}
+
+fn link(label: &str, prev: Option<[u8; 32]>, root: Option<[u8; 32]>) -> Link {
+    Link {
+        content: fixed_link_content(0, label),
+        prev,
+        root,
+    }
 }
 
 #[test]
@@ -26,21 +35,9 @@ fn fact_id_core_conversion_round_trips_runtime_ids() {
 fn canonical_link_codec_round_trips_accepted_bytes_and_ids() {
     let root_id = id(b"root-id");
     let samples = [
-        Link {
-            content: b"root".to_vec(),
-            prev: None,
-            root: None,
-        },
-        Link {
-            content: b"child".to_vec(),
-            prev: Some(id(b"parent-id")),
-            root: Some(root_id),
-        },
-        Link {
-            content: b"malformed".to_vec(),
-            prev: None,
-            root: Some(root_id),
-        },
+        link("root", None, None),
+        link("child", Some(id(b"parent-id")), Some(root_id)),
+        link("malformed", None, Some(root_id)),
     ];
 
     for sample in samples {
@@ -54,47 +51,44 @@ fn canonical_link_codec_round_trips_accepted_bytes_and_ids() {
 
 #[test]
 fn verified_codec_layout_accepts_canonical_headers_and_rejects_malformed_headers() {
-    let root_layout = link_codec_layout_core(TAG_LINK, 0, 0, 3);
+    let root_layout = link_codec_layout_core(TAG_LINK, 0, 0, LINK_WIRE_BYTES as u64);
     assert!(root_layout.accepted);
-    assert_eq!(root_layout.content_offset, 3);
+    assert_eq!(root_layout.content_offset, 67);
 
-    let child_layout = link_codec_layout_core(TAG_LINK, 1, 1, 67);
+    let child_layout = link_codec_layout_core(TAG_LINK, 1, 1, LINK_WIRE_BYTES as u64);
     assert!(child_layout.accepted);
     assert_eq!(child_layout.content_offset, 67);
 
-    assert!(!link_codec_layout_core(0xff, 0, 0, 3).accepted);
-    assert!(!link_codec_layout_core(TAG_LINK, 2, 0, 3).accepted);
-    assert!(!link_codec_layout_core(TAG_LINK, 0, 2, 3).accepted);
-    assert!(!link_codec_layout_core(TAG_LINK, 1, 1, 66).accepted);
+    assert!(!link_codec_layout_core(0xff, 0, 0, LINK_WIRE_BYTES as u64).accepted);
+    assert!(!link_codec_layout_core(TAG_LINK, 2, 0, LINK_WIRE_BYTES as u64).accepted);
+    assert!(!link_codec_layout_core(TAG_LINK, 0, 2, LINK_WIRE_BYTES as u64).accepted);
+    assert!(!link_codec_layout_core(TAG_LINK, 1, 1, (LINK_WIRE_BYTES - 1) as u64).accepted);
+    assert!(!link_codec_layout_core(TAG_LINK, 1, 1, (LINK_WIRE_BYTES + 1) as u64).accepted);
 }
 
 #[test]
 fn verified_decode_header_core_matches_runtime_decode_acceptance() {
-    let root = Link {
-        content: b"root".to_vec(),
-        prev: None,
-        root: None,
-    };
+    let root = link("root", None, None);
     let root_bytes = LinkProjector::encode(&root);
+    assert_eq!(root_bytes.len(), LINK_WIRE_BYTES);
     let root_header = link_decode_header_core(root_bytes.clone());
     assert!(root_header.accepted);
-    assert_eq!(root_header.content_offset, 3);
+    assert_eq!(root_header.content_offset, 67);
     let root_decoded = link_decode_bytes_core(root_bytes.clone());
     assert!(root_decoded.layout.accepted);
     assert!(!root_decoded.prev_present);
     assert!(!root_decoded.root_present);
-    assert_eq!(root_decoded.content, b"root".to_vec());
+    assert_eq!(root_decoded.prev_bytes, vec![0; 32]);
+    assert_eq!(root_decoded.root_bytes, vec![0; 32]);
+    assert_eq!(root_decoded.content, root.content.to_vec());
     assert_eq!(
         LinkProjector::decode(&root_bytes).expect("root should decode"),
         root
     );
 
-    let child = Link {
-        content: b"child".to_vec(),
-        prev: Some(id(b"parent-id")),
-        root: Some(id(b"root-id")),
-    };
+    let child = link("child", Some(id(b"parent-id")), Some(id(b"root-id")));
     let child_bytes = LinkProjector::encode(&child);
+    assert_eq!(child_bytes.len(), LINK_WIRE_BYTES);
     let child_header = link_decode_header_core(child_bytes.clone());
     assert!(child_header.accepted);
     assert_eq!(child_header.content_offset, 67);
@@ -104,7 +98,7 @@ fn verified_decode_header_core_matches_runtime_decode_acceptance() {
     assert!(child_decoded.root_present);
     assert_eq!(child_decoded.prev_bytes, child.prev.unwrap().to_vec());
     assert_eq!(child_decoded.root_bytes, child.root.unwrap().to_vec());
-    assert_eq!(child_decoded.content, b"child".to_vec());
+    assert_eq!(child_decoded.content, child.content.to_vec());
     assert_eq!(
         LinkProjector::decode(&child_bytes).expect("child should decode"),
         child
@@ -114,12 +108,32 @@ fn verified_decode_header_core_matches_runtime_decode_acceptance() {
         vec![],
         vec![TAG_LINK],
         vec![TAG_LINK, 1],
-        vec![TAG_LINK, 0, 2],
+        vec![TAG_LINK, 0, 0],
+        {
+            let mut bad = root_bytes.clone();
+            bad[1] = 2;
+            bad
+        },
+        {
+            let mut bad = root_bytes.clone();
+            bad[34] = 2;
+            bad
+        },
+        {
+            let mut bad = root_bytes.clone();
+            bad.push(0);
+            bad
+        },
     ] {
         assert!(!link_decode_header_core(malformed.clone()).accepted);
         assert!(!link_decode_bytes_core(malformed.clone()).layout.accepted);
         assert!(LinkProjector::decode(&malformed).is_err());
     }
+
+    let mut nonzero_absent_prev = root_bytes.clone();
+    nonzero_absent_prev[2] = 1;
+    assert!(link_decode_header_core(nonzero_absent_prev.clone()).accepted);
+    assert!(LinkProjector::decode(&nonzero_absent_prev).is_err());
 }
 
 #[test]
@@ -137,11 +151,7 @@ fn verified_projected_id_helpers_build_exact_current_entries() {
 
 #[test]
 fn verified_kernel_runtime_root_shape_matches_link_projector() {
-    let root = Link {
-        content: b"root".to_vec(),
-        prev: None,
-        root: None,
-    };
+    let root = link("root", None, None);
     let root_id = id(b"root-id");
 
     let projection = project_link_core(
@@ -195,11 +205,7 @@ fn verified_report_kernel_root_is_complete_self() {
 
 #[test]
 fn verified_extraction_runtime_root_offer_matches_edges() {
-    let root = Link {
-        content: b"root".to_vec(),
-        prev: None,
-        root: None,
-    };
+    let root = link("root", None, None);
     let root_id = link_id(&root);
 
     let extraction = extract_link_core(link_core_for(root_id, root.prev, root.root));
@@ -301,11 +307,7 @@ fn verified_link_projection_emits_no_raw_facts() {
 
 #[test]
 fn link_projector_runtime_projection_keeps_state_owned_and_emits_no_facts() {
-    let root = Link {
-        content: b"root".to_vec(),
-        prev: None,
-        root: None,
-    };
+    let root = link("root", None, None);
     let root_id = link_id(&root);
     let mut engine = EngineState::<LinkProjector>::new();
 
@@ -336,11 +338,7 @@ fn verified_kernel_runtime_child_preserves_claimed_root() {
     let self_id = id(b"child-id");
     let parent_id = id(b"parent-id");
     let root_id = id(b"root-id");
-    let child = Link {
-        content: b"child".to_vec(),
-        prev: Some(parent_id),
-        root: Some(root_id),
-    };
+    let child = link("child", Some(parent_id), Some(root_id));
 
     let projection = project_link_core(
         LinkCore {
@@ -367,11 +365,7 @@ fn verified_kernel_runtime_child_preserves_claimed_root() {
 fn verified_extraction_runtime_child_asserts_same_root_need_and_offer() {
     let parent_id = id(b"parent-id");
     let root_id = id(b"root-id");
-    let child = Link {
-        content: b"child".to_vec(),
-        prev: Some(parent_id),
-        root: Some(root_id),
-    };
+    let child = link("child", Some(parent_id), Some(root_id));
     let child_id = link_id(&child);
 
     let extraction = extract_link_core(link_core_for(child_id, child.prev, child.root));
@@ -403,11 +397,7 @@ fn verified_kernel_runtime_child_without_parent_context_is_invalid() {
     let self_id = id(b"child-id");
     let parent_id = id(b"parent-id");
     let root_id = id(b"root-id");
-    let child = Link {
-        content: b"child".to_vec(),
-        prev: Some(parent_id),
-        root: Some(root_id),
-    };
+    let child = link("child", Some(parent_id), Some(root_id));
 
     let projection = project_link_core(
         LinkCore {
@@ -426,11 +416,7 @@ fn verified_kernel_runtime_child_without_parent_context_is_invalid() {
 #[test]
 fn verified_kernel_runtime_malformed_link_shape_is_invalid() {
     let self_id = id(b"bad-id");
-    let malformed = Link {
-        content: b"bad".to_vec(),
-        prev: None,
-        root: Some(id(b"root-id")),
-    };
+    let malformed = link("bad", None, Some(id(b"root-id")));
 
     let projection = project_link_core(
         LinkCore {

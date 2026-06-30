@@ -7,7 +7,7 @@ use linktoy::core::offer::{Key, Offer, Role, Scope};
 use linktoy::core::projector::{EmittedFact, ProjectOutcome, Projector};
 use linktoy::core::turn::{self, TurnOutcome};
 use linktoy::core::typestate::{Asserted, Context, Validity};
-use linktoy::facts::link::{valid_link_key, Link, LinkProjector, LINK};
+use linktoy::facts::link::{fixed_link_content, valid_link_key, Link, LinkProjector, LINK};
 use linktoy::helpers::sqlite_unproven::SqliteIndex;
 
 fn temp_db() -> (tempfile::TempDir, String) {
@@ -18,7 +18,7 @@ fn temp_db() -> (tempfile::TempDir, String) {
 
 fn link(label: &str, prev: Option<FactId>, root: Option<FactId>) -> Link {
     Link {
-        content: label.as_bytes().to_vec(),
+        content: fixed_link_content(0, label),
         prev,
         root,
     }

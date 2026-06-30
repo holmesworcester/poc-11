@@ -41,6 +41,7 @@ pub mod project;
 
 pub use api_unproven::{chain_report, Report};
 pub use project::{
-    link_edges, link_from_params, link_id, link_project_validity, link_semantic_root,
-    valid_link_key, Link, LinkProjector, LinkState, ProjectedLink, LINK, TAG_LINK,
+    fixed_link_content, link_edges, link_from_params, link_id, link_project_validity,
+    link_semantic_root, valid_link_key, Link, LinkProjector, LinkState, ProjectedLink, LINK,
+    LINK_CONTENT_BYTES, LINK_WIRE_BYTES, TAG_LINK,
 };

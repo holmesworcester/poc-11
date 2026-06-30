@@ -40,8 +40,8 @@
 //! Owned invariant: link-family semantics and its `Projector` implementation.
 //! - [x] Safety: canonical link codec bridge: `LinkProjector::encode` delegates
 //!       to an executable Verus byte builder for
-//!       `tag | has_prev | prev[32]? | has_root | root[32]? | content`, the
-//!       proof-facing byte sequence preserves prev/root/content segments, and
+//!       `tag | has_prev | prev[32] | has_root | root[32] | content[40]`, the
+//!       proof-facing byte sequence preserves fixed prev/root/content fields, and
 //!       `LinkProjector::decode` delegates acceptance and prev/root/content
 //!       byte segmentation to the executable Verus decoder before converting
 //!       32-byte id segments into runtime `FactId`s. Verified below by
@@ -50,10 +50,11 @@
 //!       `canonical_link_bytes_round_trip`, `codec_flag_core`,
 //!       `link_codec_layout_core`, `decode_header_accepts_only_canonical_layout`,
 //!       `codec_layout_rejects_bad_tag`,
-//!       `codec_layout_rejects_bad_flags`, and `codec_layout_rejects_truncation`.
+//!       `codec_layout_rejects_bad_flags`, `codec_layout_rejects_truncation`,
+//!       and `codec_layout_rejects_extra_bytes`.
 //! - [x] Safety: project-owned construction: command parameters determine only
-//!       link content, `prev`, and claimed root/domain; app code cannot assign
-//!       ids, edges, or validity. Verified below in this file.
+//!       fixed link content, `prev`, and claimed root/domain; app code cannot
+//!       assign ids, edges, or validity. Verified below in this file.
 //! - [x] Safety: well-formed parent naming: for any child
 //!       `link.prev == Some(parent_id)` and `link.root == Some(root_id)`,
 //!       extraction asserts exactly one need for `valid_link(parent_id, root_id)`;
@@ -140,6 +141,7 @@
 //!       `codec_layout_rejects_bad_tag`,
 //!       `codec_layout_rejects_bad_flags`,
 //!       `codec_layout_rejects_truncation`,
+//!       `codec_layout_rejects_extra_bytes`,
 //!       `child_extraction_offer_and_need_same_root`,
 //!       `valid_child_requires_validated_same_root_parent`, and
 //!       `valid_projection_statement_equals_extracted_offer`.
@@ -168,10 +170,11 @@
 //!       core-recorded dependencies. Proven below by
 //!       `derivable_link_has_transitive_validity`.
 //! Proof strategy:
-//! - Prove the executable canonical byte builder preserves prev/root/content
-//!   segments and prove rejection cases for tag/flag/truncation.
-//! - Prove `link_from_params` constructs only `content`, `prev`, and claimed
-//!   root/domain, leaving id, edges, and validity to core/projector paths.
+//! - Prove the executable canonical byte builder preserves fixed
+//!   prev/root/content fields and prove rejection cases for tag/flag/length.
+//! - Prove `link_from_params` constructs only fixed `content`, `prev`, and
+//!   claimed root/domain, leaving id, edges, and validity to core/projector
+//!   paths.
 //! - Prove `extract` is exactly `link_edges`: well-formed roots offer
 //!   `valid_link(self_id,self_id)`; well-formed children offer
 //!   `valid_link(self_id,root_id)` and need `valid_link(prev,root_id)`;
@@ -236,12 +239,17 @@ use vstd::prelude::*;
 
 /// Wire tag distinguishing a link fact from other frames on the network.
 pub const TAG_LINK: u8 = 0x01;
+/// Fixed payload width: little-endian timestamp plus a 32-byte label digest.
+pub const LINK_CONTENT_BYTES: usize = 40;
+/// Fixed link fact wire width:
+/// tag | has_prev | prev[32] | has_root | root[32] | content[40].
+pub const LINK_WIRE_BYTES: usize = 107;
 /// The single match namespace.
 pub const LINK: Role = Role("link");
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
-    pub content: Vec<u8>,
+    pub content: [u8; LINK_CONTENT_BYTES],
     pub prev: Option<FactId>,
     pub root: Option<FactId>,
 }
@@ -680,9 +688,9 @@ pub closed spec fn link_update_apply_spec(
 // content addresses, validity must be tied to exactly the bytes the runtime
 // accepts and emits.
 //
-// The accepted layout is `tag | has_prev | prev[32]? | has_root | root[32]? |
-// content`. The model names flag meaning, optional id widths, content offsets,
-// accepted layouts, decoded headers, and rejection cases.
+// The accepted layout is `tag | has_prev | prev[32] | has_root | root[32] |
+// content[40]`. The model names flag meaning, fixed id slots, fixed content
+// width, accepted layouts, decoded headers, and rejection cases.
 //
 // This section covers the CODEC invariant. Without it, the proof could show
 // facts about a logical `Link` while runtime accepted a different byte shape.
@@ -719,16 +727,28 @@ pub closed spec fn missing_codec_flag() -> u8 {
     255
 }
 
-pub closed spec fn id_segment_width(present: bool) -> int {
-    if present {
-        32
-    } else {
-        0
-    }
+pub closed spec fn link_content_width() -> u64 {
+    40
 }
 
-pub closed spec fn valid_optional_id_segment(present: bool, bytes: Seq<u8>) -> bool {
-    !present || bytes.len() == 32
+pub closed spec fn link_content_offset() -> u64 {
+    67
+}
+
+pub closed spec fn link_wire_width() -> u64 {
+    107
+}
+
+pub closed spec fn zero_bytes(bytes: Seq<u8>) -> bool {
+    forall |i: int| 0 <= i < bytes.len() ==> bytes[i] == 0
+}
+
+pub closed spec fn valid_fixed_id_slot(present: bool, bytes: Seq<u8>) -> bool {
+    bytes.len() == 32 && (present || zero_bytes(bytes))
+}
+
+pub closed spec fn valid_fixed_content(content: Seq<u8>) -> bool {
+    content.len() == link_content_width()
 }
 
 pub closed spec fn codec_flag_from_present(present: bool) -> u8 {
@@ -736,14 +756,6 @@ pub closed spec fn codec_flag_from_present(present: bool) -> u8 {
         1
     } else {
         0
-    }
-}
-
-pub closed spec fn optional_id_segment(present: bool, bytes: Seq<u8>) -> Seq<u8> {
-    if present {
-        bytes
-    } else {
-        Seq::empty()
     }
 }
 
@@ -756,17 +768,14 @@ pub closed spec fn link_encoded_bytes_spec(
 ) -> Seq<u8> {
     seq![tag_link_core()]
         .add(seq![codec_flag_from_present(prev_present)])
-        .add(optional_id_segment(prev_present, prev_bytes))
+        .add(prev_bytes)
         .add(seq![codec_flag_from_present(root_present)])
-        .add(optional_id_segment(root_present, root_bytes))
+        .add(root_bytes)
         .add(content)
 }
 
-pub closed spec fn link_encoded_content_offset_spec(
-    prev_present: bool,
-    root_present: bool,
-) -> int {
-    3 + id_segment_width(prev_present) + id_segment_width(root_present)
+pub closed spec fn link_encoded_content_offset_spec() -> int {
+    link_content_offset() as int
 }
 
 pub closed spec fn canonical_link_bytes_spec(
@@ -777,8 +786,9 @@ pub closed spec fn canonical_link_bytes_spec(
     root_bytes: Seq<u8>,
     content: Seq<u8>,
 ) -> bool {
-    valid_optional_id_segment(prev_present, prev_bytes)
-        && valid_optional_id_segment(root_present, root_bytes)
+    valid_fixed_id_slot(prev_present, prev_bytes)
+        && valid_fixed_id_slot(root_present, root_bytes)
+        && valid_fixed_content(content)
         && bytes == link_encoded_bytes_spec(
             prev_present,
             prev_bytes,
@@ -794,8 +804,6 @@ pub closed spec fn link_codec_layout_spec(
     root_flag: u8,
     input_len: u64,
 ) -> LinkCodecLayoutCore {
-    let prev_bytes = flag_bytes(prev_flag);
-    let content_offset = 3u64 + prev_bytes + flag_bytes(root_flag);
     LinkCodecLayoutCore {
         tag,
         prev_flag,
@@ -804,45 +812,24 @@ pub closed spec fn link_codec_layout_spec(
         accepted: tag == tag_link_core()
             && valid_codec_flag(prev_flag)
             && valid_codec_flag(root_flag)
-            && input_len >= content_offset,
-        content_offset: content_offset as u64,
+            && input_len == link_wire_width(),
+        content_offset: link_content_offset(),
     }
 }
 
 pub closed spec fn link_decode_header_spec(bytes: Seq<u8>) -> LinkCodecLayoutCore {
     let input_len = bytes.len() as u64;
-    if bytes.len() < 2 {
+    if bytes.len() <= 34 {
         LinkCodecLayoutCore {
             tag: if bytes.len() > 0 { bytes[0] } else { 0 },
-            prev_flag: missing_codec_flag(),
-            root_flag: missing_codec_flag(),
-            input_len,
-            accepted: false,
-            content_offset: 0,
-        }
-    } else if bytes[0] != tag_link_core() || !valid_codec_flag(bytes[1]) {
-        LinkCodecLayoutCore {
-            tag: bytes[0],
-            prev_flag: bytes[1],
+            prev_flag: if bytes.len() > 1 { bytes[1] } else { missing_codec_flag() },
             root_flag: missing_codec_flag(),
             input_len,
             accepted: false,
             content_offset: 0,
         }
     } else {
-        let root_flag_offset = 2 + flag_bytes(bytes[1]) as int;
-        if bytes.len() <= root_flag_offset {
-            LinkCodecLayoutCore {
-                tag: bytes[0],
-                prev_flag: bytes[1],
-                root_flag: missing_codec_flag(),
-                input_len,
-                accepted: false,
-                content_offset: 0,
-            }
-        } else {
-            link_codec_layout_spec(bytes[0], bytes[1], bytes[root_flag_offset], input_len)
-        }
+        link_codec_layout_spec(bytes[0], bytes[1], bytes[34], input_len)
     }
 }
 
@@ -1283,22 +1270,12 @@ pub fn link_codec_layout_core(
         layout.accepted ==> tag == tag_link_core(),
         layout.accepted ==> valid_codec_flag(prev_flag),
         layout.accepted ==> valid_codec_flag(root_flag),
-        layout.accepted ==> input_len >= layout.content_offset,
+        layout.accepted ==> input_len == link_wire_width(),
+        layout.accepted ==> layout.content_offset == link_content_offset(),
         tag != tag_link_core() ==> !layout.accepted,
         !valid_codec_flag(prev_flag) ==> !layout.accepted,
         !valid_codec_flag(root_flag) ==> !layout.accepted,
 {
-    let prev_bytes = if prev_flag == 1 {
-        32
-    } else {
-        0
-    };
-    let root_bytes = if root_flag == 1 {
-        32
-    } else {
-        0
-    };
-    let content_offset = 3 + prev_bytes + root_bytes;
     LinkCodecLayoutCore {
         tag,
         prev_flag,
@@ -1307,8 +1284,8 @@ pub fn link_codec_layout_core(
         accepted: tag == 1
             && (prev_flag == 0 || prev_flag == 1)
             && (root_flag == 0 || root_flag == 1)
-            && input_len >= content_offset,
-        content_offset,
+            && input_len == 107,
+        content_offset: 67,
     }
 }
 
@@ -1318,41 +1295,21 @@ pub fn link_decode_header_core(bytes: Vec<u8>) -> (layout: LinkCodecLayoutCore)
         layout.accepted ==> layout.tag == tag_link_core(),
         layout.accepted ==> valid_codec_flag(layout.prev_flag),
         layout.accepted ==> valid_codec_flag(layout.root_flag),
-        layout.accepted ==> layout.input_len >= layout.content_offset,
+        layout.accepted ==> layout.input_len == link_wire_width(),
+        layout.accepted ==> layout.content_offset == link_content_offset(),
 {
     let input_len = bytes.len() as u64;
-    if bytes.len() < 2 {
+    if bytes.len() <= 34 {
         LinkCodecLayoutCore {
             tag: if !bytes.is_empty() { bytes[0] } else { 0 },
-            prev_flag: 255,
-            root_flag: 255,
-            input_len,
-            accepted: false,
-            content_offset: 0,
-        }
-    } else if bytes[0] != 1 || !(bytes[1] == 0 || bytes[1] == 1) {
-        LinkCodecLayoutCore {
-            tag: bytes[0],
-            prev_flag: bytes[1],
+            prev_flag: if bytes.len() > 1 { bytes[1] } else { 255 },
             root_flag: 255,
             input_len,
             accepted: false,
             content_offset: 0,
         }
     } else {
-        let root_flag_offset: usize = if bytes[1] == 1 { 34 } else { 2 };
-        if bytes.len() <= root_flag_offset {
-            LinkCodecLayoutCore {
-                tag: bytes[0],
-                prev_flag: bytes[1],
-                root_flag: 255,
-                input_len,
-                accepted: false,
-                content_offset: 0,
-            }
-        } else {
-            link_codec_layout_core(bytes[0], bytes[1], bytes[root_flag_offset], input_len)
-        }
+        link_codec_layout_core(bytes[0], bytes[1], bytes[34], input_len)
     }
 }
 
@@ -1384,14 +1341,11 @@ pub fn link_decode_bytes_core(bytes: Vec<u8>) -> (decoded: LinkDecodedBytesCore)
         decoded.layout == link_decode_header_spec(bytes@),
         decoded.layout.accepted ==> decoded.prev_present == (decoded.layout.prev_flag == 1),
         decoded.layout.accepted ==> decoded.root_present == (decoded.layout.root_flag == 1),
-        decoded.layout.accepted && decoded.prev_present ==> decoded.prev_bytes@
+        decoded.layout.accepted ==> decoded.prev_bytes@
             == bytes@.subrange(2, 34),
-        decoded.layout.accepted && !decoded.prev_present ==> decoded.prev_bytes@ == Seq::<u8>::empty(),
-        decoded.layout.accepted && decoded.root_present ==> decoded.root_bytes@
-            == bytes@.subrange(if decoded.prev_present { 35 } else { 3 }, if decoded.prev_present { 67 } else { 35 }),
-        decoded.layout.accepted && !decoded.root_present ==> decoded.root_bytes@ == Seq::<u8>::empty(),
+        decoded.layout.accepted ==> decoded.root_bytes@ == bytes@.subrange(35, 67),
         decoded.layout.accepted ==> decoded.content@
-            == bytes@.subrange(decoded.layout.content_offset as int, bytes@.len() as int),
+            == bytes@.subrange(link_content_offset() as int, link_wire_width() as int),
 {
     let layout = link_decode_header_core(bytes.clone());
     if !layout.accepted {
@@ -1405,32 +1359,13 @@ pub fn link_decode_bytes_core(bytes: Vec<u8>) -> (decoded: LinkDecodedBytesCore)
         }
     } else {
         let prev_present = layout.prev_flag == 1;
-        let prev_bytes = if prev_present {
-            assert(bytes.len() >= 34);
-            copy_range_core(&bytes, 2, 34)
-        } else {
-            Vec::new()
-        };
+        assert(bytes.len() == 107);
+        let prev_bytes = copy_range_core(&bytes, 2, 34);
 
-        let root_flag_offset: usize = if prev_present { 34 } else { 2 };
         let root_present = layout.root_flag == 1;
-        let root_start = root_flag_offset + 1;
-        let root_end = if root_present {
-            root_start + 32
-        } else {
-            root_start
-        };
-        let root_bytes = if root_present {
-            assert(bytes.len() >= root_end);
-            copy_range_core(&bytes, root_start, root_end)
-        } else {
-            Vec::new()
-        };
+        let root_bytes = copy_range_core(&bytes, 35, 67);
 
-        let content_start = root_end;
-        assert(layout.content_offset == content_start as u64);
-        assert(bytes.len() >= content_start);
-        let content = copy_range_core(&bytes, content_start, bytes.len());
+        let content = copy_range_core(&bytes, 67, 107);
         LinkDecodedBytesCore {
             layout,
             prev_present,
@@ -1468,8 +1403,9 @@ pub fn link_encode_bytes_core(
     content: Vec<u8>,
 ) -> (out: Vec<u8>)
     requires
-        valid_optional_id_segment(prev_present, prev_bytes@),
-        valid_optional_id_segment(root_present, root_bytes@),
+        valid_fixed_id_slot(prev_present, prev_bytes@),
+        valid_fixed_id_slot(root_present, root_bytes@),
+        valid_fixed_content(content@),
     ensures
         out@ == link_encoded_bytes_spec(
             prev_present,
@@ -1478,6 +1414,7 @@ pub fn link_encode_bytes_core(
             root_bytes@,
             content@,
         ),
+        out@.len() == link_wire_width(),
         canonical_link_bytes_spec(
             out@,
             prev_present,
@@ -1490,20 +1427,10 @@ pub fn link_encode_bytes_core(
     let mut out = Vec::new();
     out.push(1);
     out.push(if prev_present { 1 } else { 0 });
-    let prev_segment = if prev_present {
-        prev_bytes
-    } else {
-        Vec::new()
-    };
-    out = append_bytes_core(out, prev_segment);
+    out = append_bytes_core(out, prev_bytes.clone());
     out.push(if root_present { 1 } else { 0 });
-    let root_segment = if root_present {
-        root_bytes
-    } else {
-        Vec::new()
-    };
-    out = append_bytes_core(out, root_segment);
-    append_bytes_core(out, content)
+    out = append_bytes_core(out, root_bytes.clone());
+    append_bytes_core(out, content.clone())
 }
 
 // Projected Id Vector Kernels.
@@ -1758,8 +1685,9 @@ pub proof fn canonical_link_bytes_round_trip(
     content: Seq<u8>,
 )
     requires
-        valid_optional_id_segment(prev_present, prev_bytes),
-        valid_optional_id_segment(root_present, root_bytes),
+        valid_fixed_id_slot(prev_present, prev_bytes),
+        valid_fixed_id_slot(root_present, root_bytes),
+        valid_fixed_content(content),
     ensures
         canonical_link_bytes_spec(
             link_encoded_bytes_spec(
@@ -1811,7 +1739,21 @@ pub proof fn codec_layout_rejects_truncation(
     requires
         valid_codec_flag(prev_flag),
         valid_codec_flag(root_flag),
-        input_len < link_codec_layout_spec(tag_link_core(), prev_flag, root_flag, input_len).content_offset,
+        input_len < link_wire_width(),
+    ensures
+        !link_codec_layout_spec(tag_link_core(), prev_flag, root_flag, input_len).accepted,
+{
+}
+
+pub proof fn codec_layout_rejects_extra_bytes(
+    prev_flag: u8,
+    root_flag: u8,
+    input_len: u64,
+)
+    requires
+        valid_codec_flag(prev_flag),
+        valid_codec_flag(root_flag),
+        input_len > link_wire_width(),
     ensures
         !link_codec_layout_spec(tag_link_core(), prev_flag, root_flag, input_len).accepted,
 {
@@ -1822,8 +1764,8 @@ pub proof fn decode_header_accepts_only_canonical_layout(bytes: Seq<u8>)
         link_decode_header_spec(bytes).accepted ==> link_decode_header_spec(bytes).tag == tag_link_core(),
         link_decode_header_spec(bytes).accepted ==> valid_codec_flag(link_decode_header_spec(bytes).prev_flag),
         link_decode_header_spec(bytes).accepted ==> valid_codec_flag(link_decode_header_spec(bytes).root_flag),
-        link_decode_header_spec(bytes).accepted ==> link_decode_header_spec(bytes).input_len
-            >= link_decode_header_spec(bytes).content_offset,
+        link_decode_header_spec(bytes).accepted ==> link_decode_header_spec(bytes).input_len == link_wire_width(),
+        link_decode_header_spec(bytes).accepted ==> link_decode_header_spec(bytes).content_offset == link_content_offset(),
 {
 }
 
@@ -2299,8 +2241,7 @@ pub fn link_from_params(at: u64, prev: Option<FactId>, root: Option<FactId>, lab
     debug_assert!(!construction.assigns_id);
     debug_assert!(!construction.assigns_edges);
     debug_assert!(!construction.assigns_validity);
-    let mut content = at.to_le_bytes().to_vec();
-    content.extend_from_slice(label.as_bytes());
+    let content = fixed_link_content(at, label);
     Link {
         content,
         prev: maybe_core_to_fact_id(construction.prev),
@@ -2319,6 +2260,13 @@ pub fn link_from_params(at: u64, prev: Option<FactId>, root: Option<FactId>, lab
 
 pub fn link_id(l: &Link) -> FactId {
     fact_id(&LinkProjector::encode(l))
+}
+
+pub fn fixed_link_content(at: u64, label: &str) -> [u8; LINK_CONTENT_BYTES] {
+    let mut content = [0u8; LINK_CONTENT_BYTES];
+    content[0..8].copy_from_slice(&at.to_le_bytes());
+    content[8..40].copy_from_slice(&fact_id(label.as_bytes()));
+    content
 }
 
 // Runtime Extraction.
@@ -2509,7 +2457,11 @@ fn projected_link_state(id: FactId, l: &Link, validity: Validity, st: &LinkState
 }
 
 fn optional_id_bytes(id: Option<FactId>) -> Vec<u8> {
-    id.map(|id| id.to_vec()).unwrap_or_default()
+    id.map(|id| id.to_vec()).unwrap_or_else(|| vec![0; 32])
+}
+
+fn is_zero_id_slot(bytes: &[u8]) -> bool {
+    bytes.iter().all(|byte| *byte == 0)
 }
 
 // === Wiring And Boundary ===
@@ -2542,7 +2494,7 @@ impl Projector for LinkProjector {
     type State = LinkState;
     type Update = LinkUpdate;
 
-    // Canonical layout: tag | has_prev | prev[32]? | has_root | root[32]? | content.
+    // Canonical layout: tag | has_prev | prev[32] | has_root | root[32] | content[40].
     fn encode(l: &Link) -> Vec<u8> {
         let prev_flag = codec_flag_core(maybe_fact_id_to_core(l.prev));
         let root_flag = codec_flag_core(maybe_fact_id_to_core(l.root));
@@ -2551,7 +2503,7 @@ impl Projector for LinkProjector {
             optional_id_bytes(l.prev),
             l.root.is_some(),
             optional_id_bytes(l.root),
-            l.content.clone(),
+            l.content.to_vec(),
         );
         let input_len = u64::try_from(b.len()).unwrap_or(u64::MAX);
         let layout = link_codec_layout_core(TAG_LINK, prev_flag, root_flag, input_len);
@@ -2575,6 +2527,9 @@ impl Projector for LinkProjector {
                 .map_err(|_| "bad prev".to_string())?;
             Some(p)
         } else {
+            if !is_zero_id_slot(&decoded.prev_bytes) {
+                return Err("nonzero prev padding".to_string());
+            }
             None
         };
         let root = if decoded.root_present {
@@ -2585,8 +2540,16 @@ impl Projector for LinkProjector {
                 .map_err(|_| "bad root".to_string())?;
             Some(root)
         } else {
+            if !is_zero_id_slot(&decoded.root_bytes) {
+                return Err("nonzero root padding".to_string());
+            }
             None
         };
+        let content: [u8; LINK_CONTENT_BYTES] = decoded
+            .content
+            .as_slice()
+            .try_into()
+            .map_err(|_| "bad fixed link content".to_string())?;
         debug_assert_eq!(
             codec_flag_core(maybe_fact_id_to_core(prev)),
             decoded.layout.prev_flag
@@ -2598,7 +2561,7 @@ impl Projector for LinkProjector {
         Ok(Link {
             prev,
             root,
-            content: decoded.content,
+            content,
         })
     }
 
@@ -2747,9 +2710,9 @@ mod tests {
 
         let link = link_from_params(42, Some(parent), Some(root), "label");
 
-        let mut expected_content = 42_u64.to_le_bytes().to_vec();
-        expected_content.extend_from_slice(b"label");
-        assert_eq!(link.content, expected_content);
+        assert_eq!(link.content, fixed_link_content(42, "label"));
+        assert_eq!(&link.content[0..8], &42_u64.to_le_bytes());
+        assert_eq!(&link.content[8..40], &fact_id(b"label"));
         assert_eq!(link.prev, Some(parent));
         assert_eq!(link.root, Some(root));
     }
