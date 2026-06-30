@@ -101,8 +101,8 @@ For the current link family, the policy should read like this:
 //!   3. EXTRACT. Roots assert `valid_link(self,self)`; children assert
 //!      `valid_link(self,root)` and need `valid_link(parent,root)`; malformed
 //!      links assert nothing.
-//!   4. CONTEXT. A child may validate only from exact validated parent/root
-//!      context.
+//!   4. CONTEXT. A child may validate only from exact owner-sensitive parent/root
+//!      context whose offer owner is the declared `prev` fact.
 //!   5. PROJECT. A valid projection promotes only its own statement and emits
 //!      no raw facts.
 //!   6. STATE. Projection updates only this link id's read-model entry.

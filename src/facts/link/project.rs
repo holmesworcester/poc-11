@@ -15,8 +15,8 @@
 //!   3. EXTRACT. Roots assert `valid_link(self,self)`; children assert
 //!      `valid_link(self,root)` and need `valid_link(parent,root)`; malformed
 //!      links assert nothing.
-//!   4. CONTEXT. A child may validate only from exact validated parent/root
-//!      context.
+//!   4. CONTEXT. A child may validate only from exact owner-sensitive parent/root
+//!      context whose offer owner is the declared `prev` fact.
 //!   5. PROJECT. A valid projection promotes only its own statement and emits no
 //!      raw facts.
 //!   6. STATE. Projection updates only this link id's read-model entry.
@@ -63,8 +63,8 @@
 //!       invalid. Verified below in this file.
 //! - [x] Safety: starter validity rule: a root (`prev=None`) is valid; a child is
 //!       valid exactly when validated context contains
-//!       `valid_link(parent_id, root_id)` for the child's declared parent and
-//!       root/domain ids. Verified below in this file.
+//!       `valid_link(parent_id, root_id)` owned by the child's declared parent
+//!       fact. Verified below in this file.
 //! - [x] Safety: same-root/domain preservation: a child is valid only when its
 //!       claimed root/domain matches the validated parent statement it depends on,
 //!       and the child's promoted self-offer carries that same root/domain.
@@ -142,7 +142,9 @@
 //!       `codec_layout_rejects_bad_flags`,
 //!       `codec_layout_rejects_truncation`,
 //!       `child_extraction_offer_and_need_same_root`,
+//!       `valid_child_requires_declared_parent_context`,
 //!       `valid_child_requires_validated_same_root_parent`, and
+//!       `valid_child_projection_uses_declared_context_and_emits_self_offer`,
 //!       `valid_projection_statement_equals_extracted_offer`.
 //! - [x] Local link sequence composition step. Proven below by
 //!       `root_link_chain_to_anchor`, `child_extends_link_chain`, and
@@ -555,8 +557,8 @@ pub closed spec fn link_statement_addr_core(
 //
 // A root link is self-authorizing: it promotes `valid_link(self, self)`. A
 // child link is not self-authorizing: it may promote `valid_link(self, root)`
-// only when validated context already contains `valid_link(parent, root)`.
-// Malformed links promote nothing.
+// only when validated context already contains `valid_link(parent, root)` owned
+// by the declared parent fact. Malformed links promote nothing.
 //
 // This section covers the CONTEXT, PROJECT, malformed-shape, and same-root
 // preservation invariants. It is a model section, so it does not prove runtime
@@ -565,7 +567,7 @@ pub closed spec fn link_statement_addr_core(
 
 pub closed spec fn projection_spec(
     link: LinkCore,
-    parent_validated_same_root: bool,
+    declared_parent_context: bool,
 ) -> LinkProjectionCore {
     match link_shape_spec(link) {
         LinkShapeCore::Root => LinkProjectionCore {
@@ -574,7 +576,7 @@ pub closed spec fn projection_spec(
             statement: link_statement_spec(link.self_id, link.self_id),
         },
         LinkShapeCore::Child(_parent, root) => {
-            if parent_validated_same_root {
+            if declared_parent_context {
                 LinkProjectionCore {
                     validity: ValidityCore::Valid,
                     update_owner: link.self_id,
@@ -1607,8 +1609,8 @@ pub fn projected_report_core(
 // Projection Validity Kernel.
 //
 // This is the executable implementation of the projection validity model.
-// Runtime projection calls this function after converting the context lookup
-// into `parent_validated_same_root`.
+// Runtime projection calls this function after converting the owner-sensitive
+// context lookup into `declared_parent_context`.
 //
 // The important guarantee is not just that the returned validity is correct.
 // When the result is valid, the promoted statement is exactly the offer exposed
@@ -1619,10 +1621,10 @@ pub fn projected_report_core(
 
 pub fn project_link_core(
     link: LinkCore,
-    parent_validated_same_root: bool,
+    declared_parent_context: bool,
 ) -> (projection: LinkProjectionCore)
     ensures
-        projection == projection_spec(link, parent_validated_same_root),
+        projection == projection_spec(link, declared_parent_context),
         projection.update_owner == link.self_id,
         is_root(link) ==> (
             projection.validity == ValidityCore::Valid
@@ -1632,7 +1634,7 @@ pub fn project_link_core(
             projection.validity == ValidityCore::Invalid
                 && projection.statement == MaybeStatementCore::None
         ),
-        projection.validity == ValidityCore::Valid && is_child(link) ==> parent_validated_same_root,
+        projection.validity == ValidityCore::Valid && is_child(link) ==> declared_parent_context,
         projection.validity == ValidityCore::Valid ==> projection.statement == extraction_spec(link).offer,
         projection.validity == ValidityCore::Valid ==> projection.statement != MaybeStatementCore::None,
 {
@@ -1643,7 +1645,7 @@ pub fn project_link_core(
             statement: link_statement_core(link.self_id, link.self_id),
         },
         LinkShapeCore::Child(_parent, root) => {
-            if parent_validated_same_root {
+            if declared_parent_context {
                 LinkProjectionCore {
                     validity: ValidityCore::Valid,
                     update_owner: link.self_id,
@@ -1705,9 +1707,9 @@ pub proof fn root_projection_emits_self_root(link: LinkCore)
 //
 // Projection updates are owned by the projected link id.
 
-pub proof fn projection_update_owner_is_self(link: LinkCore, parent_validated_same_root: bool)
+pub proof fn projection_update_owner_is_self(link: LinkCore, declared_parent_context: bool)
     ensures
-        projection_spec(link, parent_validated_same_root).update_owner == link.self_id,
+        projection_spec(link, declared_parent_context).update_owner == link.self_id,
 {
 }
 
@@ -2091,12 +2093,12 @@ pub proof fn child_extraction_offer_and_need_same_root(
 
 pub proof fn valid_projection_statement_owned_by_projected_link(
     link: LinkCore,
-    parent_validated_same_root: bool,
+    declared_parent_context: bool,
 )
     requires
-        projection_spec(link, parent_validated_same_root).validity == ValidityCore::Valid,
+        projection_spec(link, declared_parent_context).validity == ValidityCore::Valid,
     ensures
-        match projection_spec(link, parent_validated_same_root).statement {
+        match projection_spec(link, declared_parent_context).statement {
             MaybeStatementCore::Some(statement) => statement.link_id == link.self_id,
             MaybeStatementCore::None => false,
         },
@@ -2105,13 +2107,13 @@ pub proof fn valid_projection_statement_owned_by_projected_link(
 
 pub proof fn valid_projection_statement_to_owner_and_root(
     link: LinkCore,
-    parent_validated_same_root: bool,
+    declared_parent_context: bool,
 )
     requires
-        projection_spec(link, parent_validated_same_root).validity == ValidityCore::Valid,
+        projection_spec(link, declared_parent_context).validity == ValidityCore::Valid,
     ensures
         match (
-            projection_spec(link, parent_validated_same_root).statement,
+            projection_spec(link, declared_parent_context).statement,
             extraction_spec(link).offer,
         ) {
             (MaybeStatementCore::Some(projected), MaybeStatementCore::Some(extracted)) => {
@@ -2153,12 +2155,12 @@ pub proof fn validated_link_offer_statement_to_owner_from_engine(
 //
 // Malformed shapes are invalid and extract no edges.
 
-pub proof fn malformed_projection_is_invalid(link: LinkCore, parent_validated_same_root: bool)
+pub proof fn malformed_projection_is_invalid(link: LinkCore, declared_parent_context: bool)
     requires
         is_malformed(link),
     ensures
-        projection_spec(link, parent_validated_same_root).validity == ValidityCore::Invalid,
-        projection_spec(link, parent_validated_same_root).statement == MaybeStatementCore::None,
+        projection_spec(link, declared_parent_context).validity == ValidityCore::Invalid,
+        projection_spec(link, declared_parent_context).statement == MaybeStatementCore::None,
 {
 }
 
@@ -2205,25 +2207,85 @@ pub proof fn complete_child_report_requires_complete_same_root_parent(
 
 pub proof fn valid_child_requires_validated_same_root_parent(
     link: LinkCore,
-    parent_validated_same_root: bool,
+    declared_parent_context: bool,
 )
     requires
         is_child(link),
-        projection_spec(link, parent_validated_same_root).validity == ValidityCore::Valid,
+        projection_spec(link, declared_parent_context).validity == ValidityCore::Valid,
     ensures
-        parent_validated_same_root,
+        declared_parent_context,
+{
+}
+
+pub proof fn valid_child_requires_declared_parent_context(
+    link: LinkCore,
+    declared_parent_context: bool,
+)
+    requires
+        is_child(link),
+        projection_spec(link, declared_parent_context).validity == ValidityCore::Valid,
+    ensures
+        declared_parent_context,
+{
+}
+
+pub proof fn valid_child_projection_uses_declared_context_and_emits_self_offer(
+    self_id: IdCore,
+    parent_id: IdCore,
+    root_id: IdCore,
+    declared_parent_context: bool,
+)
+    requires
+        projection_spec(
+            LinkCore {
+                self_id,
+                prev: MaybeIdCore::Some(parent_id),
+                root: MaybeIdCore::Some(root_id),
+            },
+            declared_parent_context,
+        ).validity == ValidityCore::Valid,
+    ensures
+        declared_parent_context,
+        extraction_spec(LinkCore {
+            self_id,
+            prev: MaybeIdCore::Some(parent_id),
+            root: MaybeIdCore::Some(root_id),
+        }).need == MaybeStatementCore::Some(LinkStatementCore {
+            link_id: parent_id,
+            root_id,
+        }),
+        extraction_spec(LinkCore {
+            self_id,
+            prev: MaybeIdCore::Some(parent_id),
+            root: MaybeIdCore::Some(root_id),
+        }).offer == MaybeStatementCore::Some(LinkStatementCore {
+            link_id: self_id,
+            root_id,
+        }),
+        projection_spec(
+            LinkCore {
+                self_id,
+                prev: MaybeIdCore::Some(parent_id),
+                root: MaybeIdCore::Some(root_id),
+            },
+            declared_parent_context,
+        ).statement == extraction_spec(LinkCore {
+            self_id,
+            prev: MaybeIdCore::Some(parent_id),
+            root: MaybeIdCore::Some(root_id),
+        }).offer,
 {
 }
 
 pub proof fn valid_projection_statement_equals_extracted_offer(
     link: LinkCore,
-    parent_validated_same_root: bool,
+    declared_parent_context: bool,
 )
     requires
-        projection_spec(link, parent_validated_same_root).validity == ValidityCore::Valid,
+        projection_spec(link, declared_parent_context).validity == ValidityCore::Valid,
     ensures
-        projection_spec(link, parent_validated_same_root).statement == extraction_spec(link).offer,
-        projection_spec(link, parent_validated_same_root).statement != MaybeStatementCore::None,
+        projection_spec(link, declared_parent_context).statement == extraction_spec(link).offer,
+        projection_spec(link, declared_parent_context).statement != MaybeStatementCore::None,
 {
 }
 
@@ -2376,16 +2438,13 @@ pub fn valid_link_key(link_id: FactId, root_id: FactId) -> Key {
 pub fn link_project_decision(
     id: FactId,
     l: &Link,
-    parent_validated_same_root: bool,
+    declared_parent_context: bool,
 ) -> LinkProjectionCore {
-    project_link_core(
-        link_core_for(id, l.prev, l.root),
-        parent_validated_same_root,
-    )
+    project_link_core(link_core_for(id, l.prev, l.root), declared_parent_context)
 }
 
-pub fn link_project_validity(l: &Link, parent_validated_same_root: bool) -> Validity {
-    let projection = link_project_decision(link_id(l), l, parent_validated_same_root);
+pub fn link_project_validity(l: &Link, declared_parent_context: bool) -> Validity {
+    let projection = link_project_decision(link_id(l), l, declared_parent_context);
     validity_from_core(projection.validity)
 }
 
@@ -2601,13 +2660,13 @@ impl Projector for LinkProjector {
     }
 
     fn project(item: &Admitted<Link>, ctx: Context, st: &LinkState) -> ProjectOutcome<LinkUpdate> {
-        let parent_validated_same_root = match (item.item().prev, item.item().root) {
+        let declared_parent_context = match (item.item().prev, item.item().root) {
             (Some(parent), Some(root)) => {
                 ctx.has_offer_from(parent, LINK, &valid_link_key(parent, root))
             }
             _ => false,
         };
-        let projection = link_project_decision(item.id(), item.item(), parent_validated_same_root);
+        let projection = link_project_decision(item.id(), item.item(), declared_parent_context);
         let validity = validity_from_core(projection.validity);
         let projected = projected_link_state(item.id(), item.item(), validity, st);
         ProjectOutcome {
