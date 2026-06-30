@@ -269,8 +269,8 @@ pub struct LinkState {
 
 pub struct LinkUpdate {
     pub id: FactId,
+    pub link: Link,
     pub validity: Validity,
-    pub projected: ProjectedLink,
 }
 
 pub struct LinkProjector;
@@ -2659,7 +2659,7 @@ impl Projector for LinkProjector {
         link_edges(l)
     }
 
-    fn project(item: &Admitted<Link>, ctx: Context, st: &LinkState) -> ProjectOutcome<LinkUpdate> {
+    fn project(item: &Admitted<Link>, ctx: Context) -> ProjectOutcome<LinkUpdate> {
         let declared_parent_context = match (item.item().prev, item.item().root) {
             (Some(parent), Some(root)) => {
                 ctx.has_offer_from(parent, LINK, &valid_link_key(parent, root))
@@ -2668,14 +2668,13 @@ impl Projector for LinkProjector {
         };
         let projection = link_project_decision(item.id(), item.item(), declared_parent_context);
         let validity = validity_from_core(projection.validity);
-        let projected = projected_link_state(item.id(), item.item(), validity, st);
         ProjectOutcome {
             validity,
             emitted: Vec::with_capacity(link_emitted_fact_count_core()),
             updates: vec![LinkUpdate {
                 id: core_to_fact_id(projection.update_owner),
+                link: item.item().clone(),
                 validity,
-                projected,
             }],
         }
     }
@@ -2698,7 +2697,8 @@ impl Projector for LinkProjector {
             st.seen.insert(seen_key, update.validity);
         }
         if decision.insert_projected {
-            st.projected.insert(projected_key, update.projected);
+            let projected = projected_link_state(update.id, &update.link, update.validity, st);
+            st.projected.insert(projected_key, projected);
         }
     }
 }
@@ -2813,39 +2813,42 @@ mod tests {
     fn apply_update_is_insert_ignore_by_link_id() {
         let owner = id(b"owner");
         let unrelated = id(b"unrelated");
-        let first_projected = projected(owner, vec![owner]);
-        let replacement_projected = ProjectedLink {
-            complete: false,
-            root: owner,
-            depth: 99,
-            length: 99,
-            ids: vec![id(b"replacement")],
+        let owner_link = Link {
+            content: b"owner".to_vec(),
+            prev: None,
+            root: None,
         };
-        let unrelated_projected = projected(unrelated, vec![unrelated]);
+        let unrelated_link = Link {
+            content: b"unrelated".to_vec(),
+            prev: None,
+            root: None,
+        };
+        let first_projected = projected(owner, vec![owner]);
+        let unrelated_projected = incomplete_projected_link(unrelated, &unrelated_link);
         let mut state = LinkState::default();
 
         <LinkProjector as Projector>::apply_update(
             &mut state,
             LinkUpdate {
                 id: unrelated,
+                link: unrelated_link,
                 validity: Validity::Invalid,
-                projected: unrelated_projected.clone(),
             },
         );
         <LinkProjector as Projector>::apply_update(
             &mut state,
             LinkUpdate {
                 id: owner,
+                link: owner_link.clone(),
                 validity: Validity::Valid,
-                projected: first_projected.clone(),
             },
         );
         <LinkProjector as Projector>::apply_update(
             &mut state,
             LinkUpdate {
                 id: owner,
+                link: owner_link,
                 validity: Validity::Invalid,
-                projected: replacement_projected,
             },
         );
 

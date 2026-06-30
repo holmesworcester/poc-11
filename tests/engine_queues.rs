@@ -8,7 +8,7 @@ use linktoy::core::offer::{Key, Offer, Role, Scope};
 use linktoy::core::projector::{EmittedFact, ProjectOutcome, Projector};
 use linktoy::core::turn::{self, TurnOutcome};
 use linktoy::core::typestate::{Asserted, Context, Validity};
-use linktoy::facts::link::{valid_link_key, Link, LinkProjector, LINK};
+use linktoy::facts::link::{projected_from_engine, valid_link_key, Link, LinkProjector, LINK};
 use linktoy::helpers::sqlite_unproven::SqliteIndex;
 
 fn temp_db() -> (tempfile::TempDir, String) {
@@ -54,10 +54,7 @@ fn assert_projected_link_report(
     root: FactId,
     ids: &[FactId],
 ) {
-    let report = engine
-        .projector_state()
-        .projected
-        .get(&id)
+    let report = projected_from_engine(engine, id)
         .unwrap_or_else(|| panic!("missing projected report for {id:?}"));
     assert!(report.complete);
     assert_eq!(report.root, root);
@@ -132,7 +129,7 @@ fn later_in_memory_parent_admission_wakes_stored_child() {
     assert_eq!(engine.mem.len(), 1);
     assert_eq!(engine.validity.get(&child_id), Some(&Validity::Invalid));
     assert!(
-        !engine.projector_state().projected.contains_key(&child_id),
+        projected_from_engine(&engine, child_id).is_none(),
         "unready facts must not produce projector-owned read-model state"
     );
 
@@ -208,11 +205,7 @@ impl Projector for EmitProjector {
         vec![Offer::offer(EMIT, Key(fact_id(&Self::encode(item))))]
     }
 
-    fn project(
-        item: &Admitted<Self::Item>,
-        _ctx: Context,
-        _st: &Self::State,
-    ) -> ProjectOutcome<Self::Update> {
+    fn project(item: &Admitted<Self::Item>, _ctx: Context) -> ProjectOutcome<Self::Update> {
         let emitted = if item.item().0 == 0 {
             vec![EmittedFact {
                 bytes: Self::encode(&EmitItem(1)),
@@ -337,11 +330,7 @@ impl Projector for GateProjector {
         }
     }
 
-    fn project(
-        item: &Admitted<Self::Item>,
-        _ctx: Context,
-        _st: &Self::State,
-    ) -> ProjectOutcome<Self::Update> {
+    fn project(item: &Admitted<Self::Item>, _ctx: Context) -> ProjectOutcome<Self::Update> {
         let updates = vec![GateUpdate { owner: item.id() }];
         match item.item() {
             GateItem::InvalidEmitter => ProjectOutcome {
@@ -381,7 +370,6 @@ fn unmet_need_is_rejected_before_projector_can_emit_updates_or_promote() {
     turn::drain(&mut engine, &EmptyStorage, 100).unwrap();
 
     assert_eq!(engine.validity.get(&id), Some(&Validity::Invalid));
-    assert_eq!(engine.projector_state().calls, 0);
     assert!(engine.validated().is_empty());
 }
 
@@ -396,7 +384,6 @@ fn same_key_with_wrong_role_does_not_satisfy_verified_readiness() {
     assert_eq!(engine.validity.get(&provider), Some(&Validity::Valid));
     assert_eq!(engine.validated().len(), 1);
     assert_eq!(engine.validated()[0].role, GATE_B);
-    assert_eq!(engine.projector_state().calls, 1);
 
     let needer = engine.admit_item(GateItem::NeedsRoleA {
         key: shared_key,
@@ -405,7 +392,6 @@ fn same_key_with_wrong_role_does_not_satisfy_verified_readiness() {
     turn::drain(&mut engine, &EmptyStorage, 100).unwrap();
 
     assert_eq!(engine.validity.get(&needer), Some(&Validity::Invalid));
-    assert_eq!(engine.projector_state().calls, 1);
     assert_eq!(engine.validated().len(), 1);
 }
 
@@ -512,7 +498,6 @@ fn invalid_projection_output_does_not_emit_facts() {
     turn::drain(&mut engine, &EmptyStorage, 100).unwrap();
 
     assert_eq!(engine.validity.get(&seed), Some(&Validity::Invalid));
-    assert_eq!(engine.projector_state().calls, 1);
     assert!(engine.mem.contains(&seed));
     assert!(!engine.mem.contains(&emitted));
 }
@@ -553,11 +538,7 @@ impl Projector for BadUpdateProjector {
         vec![Offer::offer(BAD_UPDATE, Key([12; 32]))]
     }
 
-    fn project(
-        _item: &Admitted<Self::Item>,
-        _ctx: Context,
-        _st: &Self::State,
-    ) -> ProjectOutcome<Self::Update> {
+    fn project(_item: &Admitted<Self::Item>, _ctx: Context) -> ProjectOutcome<Self::Update> {
         ProjectOutcome {
             validity: Validity::Valid,
             emitted: vec![],
@@ -582,7 +563,6 @@ fn engine_rejects_projector_update_for_different_fact() {
     let err = turn::drain(&mut engine, &EmptyStorage, 100).unwrap_err();
 
     assert!(err.contains("projector returned state update for a different fact"));
-    assert_eq!(engine.projector_state().applied, 0);
     assert!(engine.validated().is_empty());
     assert!(!engine.validity.contains_key(&id));
 }

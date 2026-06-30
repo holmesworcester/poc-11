@@ -38,8 +38,9 @@
 //!       `P::update_owner(update)` equals the projected fact, and asserted offers
 //!       are promoted only on the post-`Valid` path. Verified below by
 //!       `runtime_projector_update_owner_gate_core`,
-//!       `runtime_promote_offer_key_core`, and the read-only `projector_state`,
-//!       `validated`, and `dependencies` accessors.
+//!       `runtime_promote_offer_key_core`, the absence of any projector-state
+//!       argument to `P::project`, the crate-private `projector_state` accessor,
+//!       and the read-only public `validated` and `dependencies` accessors.
 //! - [x] Safety: abstract transition helper coverage: one owner contributes at
 //!       most one modeled validated offer for a given match address. Verified
 //!       below by `engine_transition_trace_preserves_invariant`. This does not
@@ -1875,7 +1876,7 @@ where
         self.need_queries.len() + self.offer_queries.len()
     }
 
-    pub fn projector_state(&self) -> &P::State {
+    pub(crate) fn projector_state(&self) -> &P::State {
         &self.projector_state
     }
 
@@ -1966,9 +1967,10 @@ where
         debug_assert!(!interface.project_has_storage);
         debug_assert!(!interface.project_has_clock);
         debug_assert!(!interface.project_has_socket);
+        debug_assert!(!interface.project_has_state);
         debug_assert!(interface.project_reads_validated_context);
         debug_assert!(interface.project_updates_are_inert);
-        let out = P::project(&admitted, self.collect(&edges), &self.projector_state);
+        let out = P::project(&admitted, self.collect(&edges));
         let ProjectOutcome {
             validity: effective_validity,
             emitted,

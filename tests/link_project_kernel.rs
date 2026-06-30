@@ -9,7 +9,8 @@ use linktoy::facts::link::project::{
     singleton_projected_ids_core, LinkCore, MaybeStatementCore, ParentReportCore, ValidityCore,
 };
 use linktoy::facts::link::{
-    link_edges, link_id, link_project_validity, valid_link_key, Link, LinkProjector, TAG_LINK,
+    link_edges, link_id, link_project_validity, projected_from_engine, valid_link_key, Link,
+    LinkProjector, TAG_LINK,
 };
 
 fn id(label: &[u8]) -> [u8; 32] {
@@ -317,14 +318,7 @@ fn link_projector_runtime_projection_keeps_state_owned_and_emits_no_facts() {
         1,
         "link projection must not emit raw facts"
     );
-    assert_eq!(
-        engine.projector_state().seen.get(&root_id),
-        Some(&Validity::Valid)
-    );
-    let projected = engine
-        .projector_state()
-        .projected
-        .get(&root_id)
+    let projected = projected_from_engine(&engine, root_id)
         .expect("projection should write the root's own read-model entry");
     assert!(projected.complete);
     assert_eq!(projected.root, root_id);

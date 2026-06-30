@@ -13,8 +13,9 @@
 //!       fact body, not storage, clocks, peers, or validation state.
 //!       Verified below in this file by the interface contract.
 //! - [x] Safety: projection is confined to the admitted fact, validated context,
-//!       immutable family-private state it can read, and the update records it
-//!       returns. Verified below in this file by the interface contract.
+//!       and the update records it returns. It receives no access to
+//!       family-private state, so interior mutability cannot bypass engine update
+//!       gates. Verified below in this file by the interface contract.
 //! - [x] Safety: projector state changes happen only by applying projector-output
 //!       updates through the engine, and the engine rejects updates not owned by
 //!       the admitted fact being projected. Verified below in this file by the
@@ -37,8 +38,8 @@
 //!   purity, projection semantics, update-owner exactness, and
 //!   update-application scope for its own item type.
 //! - Prove confinement by signature: no projector method receives storage, clock,
-//!   socket, filesystem, or effect handles, and `project` receives only immutable
-//!   access to family-private state.
+//!   socket, filesystem, effect handles, or family-private state during
+//!   projection.
 use super::admit::Admitted;
 use super::item::FactId;
 use super::offer::Offer;
@@ -54,6 +55,7 @@ pub struct ProjectorInterfaceCore {
     pub project_has_storage: bool,
     pub project_has_clock: bool,
     pub project_has_socket: bool,
+    pub project_has_state: bool,
     pub project_reads_validated_context: bool,
     pub project_updates_are_inert: bool,
 }
@@ -65,6 +67,7 @@ pub closed spec fn projector_interface_spec() -> ProjectorInterfaceCore {
         project_has_storage: false,
         project_has_clock: false,
         project_has_socket: false,
+        project_has_state: false,
         project_reads_validated_context: true,
         project_updates_are_inert: true,
     }
@@ -78,6 +81,7 @@ pub fn projector_interface_core() -> (surface: ProjectorInterfaceCore)
         !surface.project_has_storage,
         !surface.project_has_clock,
         !surface.project_has_socket,
+        !surface.project_has_state,
         surface.project_reads_validated_context,
         surface.project_updates_are_inert,
 {
@@ -87,6 +91,7 @@ pub fn projector_interface_core() -> (surface: ProjectorInterfaceCore)
         project_has_storage: false,
         project_has_clock: false,
         project_has_socket: false,
+        project_has_state: false,
         project_reads_validated_context: true,
         project_updates_are_inert: true,
     }
@@ -99,6 +104,7 @@ pub proof fn projector_interface_contract()
         !projector_interface_spec().project_has_storage,
         !projector_interface_spec().project_has_clock,
         !projector_interface_spec().project_has_socket,
+        !projector_interface_spec().project_has_state,
         projector_interface_spec().project_reads_validated_context,
         projector_interface_spec().project_updates_are_inert,
 {
@@ -144,13 +150,10 @@ pub trait Projector {
     /// Returns the `Asserted` edges (needs + offers) the index persists.
     fn extract(item: &Self::Item) -> Vec<Offer<Asserted>>;
 
-    /// Pass 2: reads its OWN state immutably; reads others only through validated
-    /// `ctx`; returns inert updates for the engine to apply.
-    fn project(
-        item: &Admitted<Self::Item>,
-        ctx: Context,
-        st: &Self::State,
-    ) -> ProjectOutcome<Self::Update>;
+    /// Pass 2: reads others only through validated `ctx`; receives no handle to
+    /// projector state; returns inert updates for the engine to owner-gate and
+    /// apply.
+    fn project(item: &Admitted<Self::Item>, ctx: Context) -> ProjectOutcome<Self::Update>;
 
     /// Apply one family-private update. Implementations should make this
     /// insert/ignore by fact id when possible, so replays are idempotent.

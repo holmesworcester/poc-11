@@ -139,7 +139,7 @@ fn in_memory_projection_note_records_extract_project_boundary() {
         "persist facts and a syntactic needs/offers index; project the active range in memory; resolve cross-time matches by lookup",
         "fn extract(item: &Item) -> Vec<Edge>",
         "fn project(",
-        "st: &Self::State",
+        "fn project(item: &Admitted<Self::Item>, ctx: Context<Validated>)",
         ") -> ProjectOutcome<Self::Update>",
         "fn update_owner(update: &Self::Update) -> FactId",
         "fn apply_update(st: &mut Self::State, update: Self::Update)",
@@ -866,7 +866,9 @@ fn engine_turn_play_proof_status_is_honest() {
         "dependencies: Vec<RecordedDependency>",
         "pub fn dependencies(&self) -> &[RecordedDependency]",
         "pub fn validated(&self) -> &[ValidatedOffer]",
-        "pub fn projector_state(&self) -> &P::State",
+        "pub(crate) fn projector_state(&self) -> &P::State",
+        "let out = P::project(&admitted, self.collect(&edges));",
+        "debug_assert!(!interface.project_has_state)",
         "runtime_context_offer_allowed_core",
         "runtime_record_dependency_core",
         "runtime_promote_offer_key_core",
@@ -886,6 +888,10 @@ fn engine_turn_play_proof_status_is_honest() {
             "engine file is missing verified-kernel/runtime detail {required:?}"
         );
     }
+    assert!(
+        !engine.contains("pub fn projector_state(&self) -> &P::State"),
+        "engine must not expose generic projector state publicly"
+    );
 
     let play = source_text(&root.join("src/core/play_unproven.rs"));
     for forbidden in [

@@ -39,7 +39,7 @@ pub mod api_unproven;
 pub mod cli_unproven;
 pub mod project;
 
-pub use api_unproven::{chain_report, Report};
+pub use api_unproven::{chain_report, projected_from_engine, Report};
 pub use project::{
     link_edges, link_from_params, link_id, link_project_validity, link_semantic_root,
     valid_link_key, Link, LinkProjector, LinkState, ProjectedLink, LINK, TAG_LINK,
