@@ -115,11 +115,13 @@ and ancestry mean:
 - The link projector proves any valid projection statement is for its own fact id
   and semantic root, and imports the core engine theorem that every Verus-visible
   validated offer has a valid owner and matching asserted offer.
-- Link read-model state is updated by `LinkProjector::project` for each projected
-  fact; reports observe that state after replay rather than walking persisted
-  bytes on demand. The current Verus projected-chain-entry kernel covers scalar
-  shape (`root`, `depth`, `length`, modeled id count, and head id) and exact
-  Verus-visible id-vector construction (`[self]` or `parent.ids + [self]`).
+- Link projection returns an inert owner-scoped `LinkUpdate`; the engine applies
+  it through `LinkProjector::apply_update` only after the owner gate accepts the
+  update for the projected fact. Reports observe that read-model state after
+  replay rather than walking persisted bytes on demand. The current Verus
+  projected-chain-entry kernel covers scalar shape (`root`, `depth`, `length`,
+  modeled id count, and head id) and exact Verus-visible id-vector construction
+  (`[self]` or `parent.ids + [self]`).
 - Link projection emits no new facts unless a later model intentionally adds
   emitted facts.
 - Current link ancestry is same-root preserving over a concrete Verus-visible
