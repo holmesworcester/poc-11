@@ -20,14 +20,15 @@
 //!       validated offer placed into context has a valid owner. Proven in
 //!       `src/core/engine_unproven.rs::engine_context_offers_have_valid_owners`.
 //! - [x] Local context representation and exact lookup. Proven below by
-//!       `src/core/typestate_unproven.rs::context_validated_only` and
-//!       `src/core/typestate_unproven.rs::context_lookup_exact`.
+//!       `src/core/typestate.rs::context_validated_only` and
+//!       `src/core/typestate.rs::context_lookup_exact`.
 //! Proof strategy:
 //! - Prove `Context` has no public constructor that accepts asserted offers.
 //! - Prove `Context::from` preserves exactly the validated offer vector supplied
 //!   by the engine.
-//! - Prove `has_offer` is a pure membership query over role/key in that vector;
-//!   storage and fact bodies are not available.
+//! - Prove `has_offer` is a pure membership query over the effective current
+//!   context namespace: role/key, with `Scope::Local` fixed by `core::offer`.
+//!   Storage and fact bodies are not available.
 use super::offer::{Key, Offer, Role};
 use vstd::prelude::*;
 
@@ -165,10 +166,13 @@ mod tests {
     fn context_lookup_requires_exact_validated_role_and_key() {
         let wanted = key(1);
         let other = key(2);
-        let ctx = Context::from(vec![Offer::offer(ROLE, wanted).validate()]);
+        let asserted = Offer::offer(ROLE, wanted);
+        let validated = asserted.validate();
+        let ctx = Context::from(vec![validated]);
 
         assert!(ctx.has_offer(ROLE, &wanted));
         assert!(!ctx.has_offer(ROLE, &other));
         assert!(!ctx.has_offer(OTHER_ROLE, &wanted));
+        assert_eq!(validated.scope, asserted.scope);
     }
 }

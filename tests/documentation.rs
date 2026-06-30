@@ -176,7 +176,8 @@ fn proof_plan_records_unproven_to_unsuffixed_migration_and_link_domain_theorem()
 
     for required in [
         "There is no `_proven` suffix",
-        "`src/core/*_unproven.rs` contains the current operational core shell",
+        "Most `src/core/*_unproven.rs` files contain the remaining operational core shell",
+        "`src/core/typestate.rs` has moved out of `_unproven`",
         "`src/facts/link/project.rs` contains link codec, extraction, and projection together",
         "`src/facts/link/project.rs`: proved link fact-family module for the stylized model",
         "Do not split out a parallel proven copy",
@@ -485,7 +486,7 @@ fn proof_target_files_have_verus_invariant_checklists() {
         "src/core/projector_unproven.rs",
         "src/core/runtime_unproven.rs",
         "src/core/turn_unproven.rs",
-        "src/core/typestate_unproven.rs",
+        "src/core/typestate.rs",
         "src/facts/link/api_unproven.rs",
         "src/facts/link/cli_unproven.rs",
         "src/facts/link/mod.rs",
@@ -604,14 +605,13 @@ fn proof_target_files_have_verus_invariant_checklists() {
         );
     }
 
-    let typestate =
-        normalize_whitespace(&source_text(&root.join("src/core/typestate_unproven.rs")));
+    let typestate = normalize_whitespace(&source_text(&root.join("src/core/typestate.rs")));
     for required in [
         "Owned invariant: validated context representation",
         "Safety: `Context` can contain only `Offer<Validated>`",
         "Safety: `has_offer` answers only whether an exact validated match",
-        "src/core/typestate_unproven.rs::context_validated_only",
-        "src/core/typestate_unproven.rs::context_lookup_exact",
+        "src/core/typestate.rs::context_validated_only",
+        "src/core/typestate.rs::context_lookup_exact",
     ] {
         assert!(
             typestate.contains(required),
@@ -738,7 +738,7 @@ fn item_verified_kernel_is_running_code() {
 #[test]
 fn typestate_verified_kernel_is_running_code() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let typestate = source_text(&root.join("src/core/typestate_unproven.rs"));
+    let typestate = source_text(&root.join("src/core/typestate.rs"));
 
     for required in [
         "verus!",
@@ -1171,7 +1171,7 @@ fn link_project_imported_theorems_point_to_existing_symbols() {
     for (owner_file, symbol) in [
         ("src/core/item_unproven.rs", "fact_id_content_address"),
         ("src/core/offer_unproven.rs", "asserted_edge_address_shape"),
-        ("src/core/typestate_unproven.rs", "context_lookup_exact"),
+        ("src/core/typestate.rs", "context_lookup_exact"),
         (
             "src/core/engine_unproven.rs",
             "engine_transition_preserves_validated_context_provenance",

@@ -1,7 +1,7 @@
-//! Core: proof-targeted generic machinery. Current implementation files are
-//! labeled `_unproven` until their invariants move into executable Verus kernels.
-//! Public aliases preserve the existing API while making proof status visible in
-//! the source tree.
+//! Core: proof-targeted generic machinery. Implementation files keep `_unproven`
+//! until their invariants move into executable Verus kernels; graduated files use
+//! the public module name directly. Public aliases preserve the existing API
+//! while making proof status visible in the source tree.
 //!
 //! Invariant checklist (Verus):
 //! Owned invariant: core module shape.
@@ -27,7 +27,7 @@ pub mod play_unproven;
 pub mod projector_unproven;
 pub mod runtime_unproven;
 pub mod turn_unproven;
-pub mod typestate_unproven;
+pub mod typestate;
 
 pub use admit_unproven as admit;
 pub use effects_unproven as effects;
@@ -39,4 +39,3 @@ pub use play_unproven as play;
 pub use projector_unproven as projector;
 pub use runtime_unproven as runtime;
 pub use turn_unproven as turn;
-pub use typestate_unproven as typestate;

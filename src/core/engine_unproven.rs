@@ -66,8 +66,8 @@
 //!       `src/core/offer_unproven.rs::validate_preserves_offer_address`.
 //! - [x] `core::typestate`: `Context` contains only validated offers and exact
 //!       match lookup has no storage/body access. Proven in
-//!       `src/core/typestate_unproven.rs::context_validated_only` and
-//!       `src/core/typestate_unproven.rs::context_lookup_exact`.
+//!       `src/core/typestate.rs::context_validated_only` and
+//!       `src/core/typestate.rs::context_lookup_exact`.
 //! - [x] Local engine promotion/context gate shape. Proven below by
 //!       `src/core/engine_unproven.rs::engine_transition_preserves_validated_context_provenance`
 //!       and `src/core/engine_unproven.rs::engine_transition_trace_preserves_invariant`.

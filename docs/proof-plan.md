@@ -12,9 +12,12 @@ the `_unproven` file until the whole file can be renamed.
 
 ## Current Labels
 
-- `src/core/*_unproven.rs` contains the current operational core shell. These
-  files expose the old public module names through `src/core/mod.rs`, but their
-  filenames make the proof gap visible.
+- Most `src/core/*_unproven.rs` files contain the remaining operational core
+  shell. These files expose the old public module names through `src/core/mod.rs`,
+  but their filenames make the proof gap visible.
+- `src/core/typestate.rs` has moved out of `_unproven`: its validated context
+  representation and `Context::has_offer` lookup are covered by executable Verus
+  kernels called by the runtime code, plus realistic Rust tests.
 - `src/core/effects_unproven.rs` and `src/core/turn_unproven.rs` are the current
   staging surface for deterministic turn proof. `turn_unproven` orders queued
   work, emits storage effect requests, applies effect results, and delegates
@@ -175,7 +178,7 @@ as if it were their own.
 | `core::projector` | Generic fact-family interface contract: canonical codec, content-pure extraction/durability, confined projection. |
 | `facts::link::project` | Link-family implementation of the projector contract, local codec/extraction/projection kernels, projector-owned read-model state, proof-facing supplied-chain preservation, and derivable same-root transitivity for the stylized link model. |
 | `core::offer` | Edge representation and the asserted-to-validated promotion shape. |
-| `core::typestate` | `Context` representation and exact validated-offer lookup shape. |
+| `core::typestate` | Proof-backed `Context` representation and exact validated-offer lookup shape. |
 | `core::admit` | New/local fact admission creates only asserted state; admission never creates validity. |
 | `core::index` | Durable storage lookup contract for persisted facts and asserted edges. |
 | `core::engine` | In-memory id/body relation, running readiness/promotion rule, validated-context provenance, promotion authority, emitted-fact re-entry, and ongoing queue-step safety. |

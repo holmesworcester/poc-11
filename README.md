@@ -39,7 +39,7 @@ Full staged build plan: `~/.claude/plans/imperative-hugging-tome.md`.
 
 | path | role |
 |------|------|
-| `src/core/` | proof-targeted generic runtime/playback API; `effects_unproven` and `turn_unproven` stage the deterministic turn proof surface |
+| `src/core/` | proof-targeted generic runtime/playback API; `typestate` is proof-backed, while `effects_unproven` and `turn_unproven` stage the deterministic turn proof surface |
 | `src/facts/link/` | **link fact family**: `project` holds typed construction, codec, extract, project, read-model updates, and the stylized link Verus composition proof |
 | `src/helpers/` | narrow trusted helper/effect boundaries: crypto, hex, clock, SQLite, and TCP framing |
 | `src/cli_unproven.rs` | thin app layer wiring the link fact family into the core runtime |

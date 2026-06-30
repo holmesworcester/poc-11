@@ -21,7 +21,7 @@
 //!       interface contract and engine update-owner gate.
 //! Imported theorem checklist:
 //! - [x] `core::typestate`: `Context` contains only validated offers. Proven in
-//!       `src/core/typestate_unproven.rs::context_validated_only`.
+//!       `src/core/typestate.rs::context_validated_only`.
 //! - [x] `core::admit`: projectors receive an `Admitted` token only after the
 //!       id/body relation has been established on the local admission path.
 //!       Proven in `src/core/admit_unproven.rs::admit_establishes_id_body`.

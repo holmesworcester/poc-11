@@ -120,7 +120,7 @@
 //!       meaning. Proven in
 //!       `src/core/offer_unproven.rs::asserted_edge_address_shape`.
 //! - [x] `core::typestate`: `Context::has_offer` is exact validated-offer lookup.
-//!       Proven in `src/core/typestate_unproven.rs::context_lookup_exact`.
+//!       Proven in `src/core/typestate.rs::context_lookup_exact`.
 //! - [x] `core::engine`: proof-facing context/promotion gates relate context
 //!       offers to valid owners. Proven in
 //!       `src/core/engine_unproven.rs::engine_transition_preserves_validated_context_provenance`
