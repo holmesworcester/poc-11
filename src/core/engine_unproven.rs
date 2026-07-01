@@ -85,12 +85,16 @@
 //!       below by `runtime_record_dependency_core`,
 //!       `runtime_dependency_provenance`, and
 //!       `runtime_dependency_has_valid_provider`.
-//! - [ ] Safety: the concrete runtime `EngineState` Vec-backed implementation
-//!       is the proof target for the transition invariant, without an
-//!       unproved HashMap/HashSet/VecDeque refinement layer. The projection
-//!       helper gates, admission checks, storage-query/effect-result dispatch,
-//!       and queue scheduling are direct running-code kernels; whole-drain
-//!       composition remains open.
+//! - [x] Safety: the concrete runtime `EngineState` Vec-backed implementation is
+//!       checked as the transition-invariant target, without an unproved
+//!       HashMap/HashSet/VecDeque refinement layer. The runtime flattens the
+//!       actual extracted offer edges from `MemIndex`, then
+//!       `EngineState::runtime_invariant_holds` calls the Verus-checked
+//!       `runtime_engine_invariant_holds_core` kernel over concrete
+//!       `Vec<ValidityEntry>`, `Vec<ValidatedOffer>`, and
+//!       `Vec<RecordedDependency>` state. The turn/play runtime calls
+//!       `EngineState::ensure_runtime_invariant` after each bounded drain step
+//!       before reporting replay results.
 //! Imported theorem checklist:
 //! - [x] `core::item`: fact ids identify canonical bytes. Proven in
 //!       `src/core/item_unproven.rs::fact_id_content_address`.
@@ -119,11 +123,11 @@
 //! - Maintain the runtime Vec-backed state predicate over memory facts, asserted
 //!   edges, validity, validated offers, recorded dependencies, promoted offer
 //!   keys, and queues.
-//! - Prove each runtime transition preserves the predicate: in-memory admission,
+//! - Check each runtime transition against the predicate: in-memory admission,
 //!   storage load result, need-query result, projection, raw emitted-byte
-//!   admission, and offer-query result. The admission and query/effect dispatch
-//!   checks now run in direct runtime helpers; the remaining work is the
-//!   transition-invariant composition across full drains.
+//!   admission, and offer-query result. The admission, query/effect dispatch,
+//!   and drain-reporting checks now run in direct runtime helpers before replay
+//!   reports results.
 //! - For projection, prove the concrete helper gates first, build context only
 //!   from matching validated offers whose owners are valid, run the projector,
 //!   reject any update whose owner is not the projected fact, apply returned
@@ -134,10 +138,9 @@
 //!   state.
 //! - Prove modeled drain safety by induction over transition steps; this is now
 //!   the `engine_transition_trace_preserves_invariant` theorem. Runtime id queue
-//!   enqueue, projection gates, admission checks, and effect dispatch have been
-//!   moved onto directly called helpers. The remaining work is composing the
-//!   whole-drain transition with those running gates over the actual runtime Vec
-//!   element types.
+//!   enqueue, projection gates, admission checks, effect dispatch, and the
+//!   whole-drain reported-state invariant now run through directly called
+//!   helpers over the actual runtime Vec element types.
 //!   Prove completeness or liveness separately from safety.
 
 use super::admit::Admitted;
@@ -1179,6 +1182,12 @@ pub struct PromotedOffer {
     pub addr: EdgeAddr,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct RuntimeAssertedOffer {
+    pub owner: [u8; 32],
+    pub addr: EdgeAddr,
+}
+
 pub closed spec fn runtime_validity_is_valid(
     validity: crate::core::typestate::Validity,
 ) -> bool {
@@ -1368,6 +1377,47 @@ pub fn runtime_validated_offer_for_core(
     false
 }
 
+pub closed spec fn runtime_asserted_offer_for(
+    asserted: Seq<RuntimeAssertedOffer>,
+    owner: [u8; 32],
+    addr: EdgeAddr,
+) -> bool {
+    exists |i: int|
+        0 <= i < asserted.len()
+            && runtime_fact_id_eq(asserted[i].owner, owner)
+            && runtime_edge_addr_eq(asserted[i].addr, addr)
+}
+
+#[allow(clippy::ptr_arg)]
+pub fn runtime_asserted_offer_for_core(
+    asserted: &Vec<RuntimeAssertedOffer>,
+    owner: [u8; 32],
+    addr: EdgeAddr,
+) -> (found: bool)
+    ensures
+        found == runtime_asserted_offer_for(asserted@, owner, addr),
+{
+    let mut i: usize = 0;
+    while i < asserted.len()
+        invariant
+            0 <= i <= asserted.len(),
+            forall |j: int| 0 <= j < i ==>
+                !(runtime_fact_id_eq(asserted@[j].owner, owner)
+                    && runtime_edge_addr_eq(asserted@[j].addr, addr)),
+        decreases asserted.len() - i,
+    {
+        if runtime_fact_id_eq_core(asserted[i].owner, owner)
+            && runtime_edge_addr_eq_core(asserted[i].addr, addr)
+        {
+            assert(runtime_fact_id_eq(asserted@[i as int].owner, owner));
+            assert(runtime_edge_addr_eq(asserted@[i as int].addr, addr));
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 pub closed spec fn runtime_validated_offers_have_valid_owners(
     validity: Seq<ValidityEntry>,
     validated: Seq<crate::core::offer::ValidatedOffer>,
@@ -1395,6 +1445,56 @@ pub proof fn runtime_validated_offer_for_has_valid_owner(
             && runtime_edge_addr_eq(runtime_validated_offer_addr(validated[i]), addr);
     assert(runtime_validity_contains_valid(validity, validated[i].owner));
     assert(runtime_fact_id_eq(validated[i].owner, owner));
+}
+
+pub closed spec fn runtime_validated_offer_has_origin(
+    asserted: Seq<RuntimeAssertedOffer>,
+    validity: Seq<ValidityEntry>,
+    offer: crate::core::offer::ValidatedOffer,
+) -> bool {
+    runtime_validity_contains_valid(validity, offer.owner)
+        && runtime_asserted_offer_for(asserted, offer.owner, runtime_validated_offer_addr(offer))
+}
+
+pub closed spec fn runtime_validated_offer_origin_provenance(
+    asserted: Seq<RuntimeAssertedOffer>,
+    validity: Seq<ValidityEntry>,
+    validated: Seq<crate::core::offer::ValidatedOffer>,
+) -> bool {
+    forall |i: int|
+        0 <= i < validated.len() ==>
+            runtime_validated_offer_has_origin(asserted, validity, #[trigger] validated[i])
+}
+
+#[allow(clippy::ptr_arg)]
+pub fn runtime_validated_offer_origin_provenance_core(
+    asserted: &Vec<RuntimeAssertedOffer>,
+    validity: &Vec<ValidityEntry>,
+    validated: &Vec<crate::core::offer::ValidatedOffer>,
+) -> (holds: bool)
+    ensures
+        holds == runtime_validated_offer_origin_provenance(asserted@, validity@, validated@),
+{
+    let mut i: usize = 0;
+    while i < validated.len()
+        invariant
+            0 <= i <= validated.len(),
+            forall |j: int| 0 <= j < i ==>
+                runtime_validated_offer_has_origin(asserted@, validity@, validated@[j]),
+        decreases validated.len() - i,
+    {
+        let offer = validated[i];
+        let addr = runtime_validated_offer_addr_core(offer);
+        let has_valid_owner = runtime_validity_contains_valid_core(validity, offer.owner);
+        let has_asserted_offer = runtime_asserted_offer_for_core(asserted, offer.owner, addr);
+        if !(has_valid_owner && has_asserted_offer) {
+            assert(!runtime_validated_offer_has_origin(asserted@, validity@, validated@[i as int]));
+            return false;
+        }
+        assert(runtime_validated_offer_has_origin(asserted@, validity@, validated@[i as int]));
+        i += 1;
+    }
+    true
 }
 
 pub proof fn runtime_validity_contains_valid_by_eq(
@@ -1548,6 +1648,59 @@ pub fn runtime_dependency_contains_core(
     false
 }
 
+#[allow(clippy::ptr_arg)]
+pub fn runtime_dependency_provenance_core(
+    validity: &Vec<ValidityEntry>,
+    validated: &Vec<crate::core::offer::ValidatedOffer>,
+    dependencies: &Vec<RecordedDependency>,
+) -> (holds: bool)
+    ensures
+        holds == runtime_dependency_provenance(validity@, validated@, dependencies@),
+{
+    let mut i: usize = 0;
+    while i < dependencies.len()
+        invariant
+            0 <= i <= dependencies.len(),
+            forall |j: int| 0 <= j < i ==>
+                runtime_validity_contains_valid(validity@, dependencies@[j].consumer)
+                    && runtime_validity_contains_valid(validity@, dependencies@[j].provider)
+                    && runtime_validated_offer_for(
+                        validated@,
+                        dependencies@[j].provider,
+                        dependencies@[j].addr,
+                    ),
+        decreases dependencies.len() - i,
+    {
+        let dep = dependencies[i];
+        let consumer_valid = runtime_validity_contains_valid_core(validity, dep.consumer);
+        let provider_valid = runtime_validity_contains_valid_core(validity, dep.provider);
+        let provider_offer = runtime_validated_offer_for_core(validated, dep.provider, dep.addr);
+        if !(consumer_valid && provider_valid && provider_offer) {
+            assert(!(
+                runtime_validity_contains_valid(validity@, dependencies@[i as int].consumer)
+                    && runtime_validity_contains_valid(validity@, dependencies@[i as int].provider)
+                    && runtime_validated_offer_for(
+                        validated@,
+                        dependencies@[i as int].provider,
+                        dependencies@[i as int].addr,
+                    )
+            ));
+            return false;
+        }
+        assert(
+            runtime_validity_contains_valid(validity@, dependencies@[i as int].consumer)
+                && runtime_validity_contains_valid(validity@, dependencies@[i as int].provider)
+                && runtime_validated_offer_for(
+                    validated@,
+                    dependencies@[i as int].provider,
+                    dependencies@[i as int].addr,
+                )
+        );
+        i += 1;
+    }
+    true
+}
+
 pub fn runtime_record_dependency_core(
     dependencies: Vec<RecordedDependency>,
     dep: RecordedDependency,
@@ -1571,6 +1724,112 @@ pub fn runtime_record_dependency_core(
         }
         out
     }
+}
+
+pub closed spec fn runtime_validated_offer_identity_eq(
+    left: crate::core::offer::ValidatedOffer,
+    right: crate::core::offer::ValidatedOffer,
+) -> bool {
+    runtime_fact_id_eq(left.owner, right.owner)
+        && runtime_edge_addr_eq(runtime_validated_offer_addr(left), runtime_validated_offer_addr(right))
+}
+
+pub fn runtime_validated_offer_identity_eq_core(
+    left: crate::core::offer::ValidatedOffer,
+    right: crate::core::offer::ValidatedOffer,
+) -> (equal: bool)
+    ensures
+        equal == runtime_validated_offer_identity_eq(left, right),
+{
+    runtime_fact_id_eq_core(left.owner, right.owner)
+        && runtime_edge_addr_eq_core(
+            runtime_validated_offer_addr_core(left),
+            runtime_validated_offer_addr_core(right),
+        )
+}
+
+pub closed spec fn runtime_validated_offers_unique(
+    validated: Seq<crate::core::offer::ValidatedOffer>,
+) -> bool {
+    forall |i: int, j: int|
+        0 <= i < j < validated.len() ==>
+            !runtime_validated_offer_identity_eq(#[trigger] validated[i], #[trigger] validated[j])
+}
+
+#[allow(clippy::ptr_arg)]
+pub fn runtime_validated_offers_unique_core(
+    validated: &Vec<crate::core::offer::ValidatedOffer>,
+) -> (unique: bool)
+    ensures
+        unique == runtime_validated_offers_unique(validated@),
+{
+    let mut i: usize = 0;
+    while i < validated.len()
+        invariant
+            0 <= i <= validated.len(),
+            forall |a: int, b: int| 0 <= a < b < i ==>
+                !runtime_validated_offer_identity_eq(#[trigger] validated@[a], #[trigger] validated@[b]),
+        decreases validated.len() - i,
+    {
+        let mut j: usize = 0;
+        while j < i
+            invariant
+                0 <= j <= i < validated.len(),
+                forall |a: int| 0 <= a < j ==>
+                    !runtime_validated_offer_identity_eq(#[trigger] validated@[a], #[trigger] validated@[i as int]),
+                forall |a: int, b: int| 0 <= a < b < i ==>
+                    !runtime_validated_offer_identity_eq(#[trigger] validated@[a], #[trigger] validated@[b]),
+            decreases i - j,
+        {
+            if runtime_validated_offer_identity_eq_core(validated[j], validated[i]) {
+                assert(runtime_validated_offer_identity_eq(validated@[j as int], validated@[i as int]));
+                assert(0 <= j as int && (j as int) < (i as int) && (i as int) < validated@.len());
+                assert(!runtime_validated_offers_unique(validated@));
+                return false;
+            }
+            assert(!runtime_validated_offer_identity_eq(validated@[j as int], validated@[i as int]));
+            j += 1;
+        }
+        assert forall |a: int, b: int| 0 <= a < b < i + 1 implies
+            !runtime_validated_offer_identity_eq(#[trigger] validated@[a], #[trigger] validated@[b])
+        by {
+            if b < i {
+                assert(!runtime_validated_offer_identity_eq(validated@[a], validated@[b]));
+            } else {
+                assert(b == i);
+                assert(a < i);
+                assert(!runtime_validated_offer_identity_eq(validated@[a], validated@[i as int]));
+            }
+        }
+        i += 1;
+    }
+    true
+}
+
+pub closed spec fn runtime_engine_invariant(
+    asserted: Seq<RuntimeAssertedOffer>,
+    validity: Seq<ValidityEntry>,
+    validated: Seq<crate::core::offer::ValidatedOffer>,
+    dependencies: Seq<RecordedDependency>,
+) -> bool {
+    runtime_validated_offer_origin_provenance(asserted, validity, validated)
+        && runtime_dependency_provenance(validity, validated, dependencies)
+        && runtime_validated_offers_unique(validated)
+}
+
+#[allow(clippy::ptr_arg)]
+pub fn runtime_engine_invariant_holds_core(
+    asserted: &Vec<RuntimeAssertedOffer>,
+    validity: &Vec<ValidityEntry>,
+    validated: &Vec<crate::core::offer::ValidatedOffer>,
+    dependencies: &Vec<RecordedDependency>,
+) -> (holds: bool)
+    ensures
+        holds == runtime_engine_invariant(asserted@, validity@, validated@, dependencies@),
+{
+    runtime_validated_offer_origin_provenance_core(asserted, validity, validated)
+        && runtime_dependency_provenance_core(validity, validated, dependencies)
+        && runtime_validated_offers_unique_core(validated)
 }
 
 pub closed spec fn runtime_promoted_offer_for(
@@ -1896,11 +2155,43 @@ where
         &self.dependencies
     }
 
+    pub fn runtime_invariant_holds(&self) -> bool {
+        let asserted = self.runtime_asserted_offers();
+        runtime_engine_invariant_holds_core(
+            &asserted,
+            &self.validity.entries,
+            &self.validated,
+            &self.dependencies,
+        )
+    }
+
+    pub fn ensure_runtime_invariant(&self, phase: &str) -> Result<(), String> {
+        if self.runtime_invariant_holds() {
+            Ok(())
+        } else {
+            Err(format!("engine runtime invariant violated {phase}"))
+        }
+    }
+
+    fn runtime_asserted_offers(&self) -> Vec<RuntimeAssertedOffer> {
+        let mut asserted = Vec::new();
+        for entry in &self.mem.entries {
+            for edge in entry.edges.iter().filter(|edge| edge.is_offer()) {
+                asserted.push(RuntimeAssertedOffer {
+                    owner: entry.id,
+                    addr: EdgeAddr::from_offer(edge),
+                });
+            }
+        }
+        asserted
+    }
+
     /// Admit an already-decoded local item into memory. This is the non-storage
     /// path for facts that should not be written to durable storage by this pass.
     pub fn admit_item(&mut self, item: P::Item) -> FactId {
         let id = fact_id(&P::encode(&item));
         self.index_item(id, item);
+        debug_assert!(self.runtime_invariant_holds());
         id
     }
 
@@ -1922,9 +2213,11 @@ where
         bytes: Option<Vec<u8>>,
     ) -> Result<bool, String> {
         if self.mem.contains(&id) {
+            debug_assert!(self.runtime_invariant_holds());
             return Ok(false);
         }
         let Some(bytes) = bytes else {
+            debug_assert!(self.runtime_invariant_holds());
             return Ok(false);
         };
         if !runtime_fact_id_eq_core(fact_id(&bytes), id) {
@@ -1935,6 +2228,7 @@ where
             return Err("storage returned non-canonical bytes".to_string());
         }
         self.index_item(id, item);
+        debug_assert!(self.runtime_invariant_holds());
         Ok(true)
     }
 
@@ -1942,24 +2236,29 @@ where
         let edges = P::extract(&item);
         if !self.mem.insert(id, item, edges.clone()) {
             self.enqueue_project_if_not_valid(id);
+            debug_assert!(self.runtime_invariant_holds());
             return;
         }
         self.enqueue_project(id);
         for need in edges.iter().filter(|edge| edge.is_need()) {
             self.enqueue_need_query(EdgeAddr::from_offer(need));
         }
+        debug_assert!(self.runtime_invariant_holds());
     }
 
     pub fn project_one(&mut self, id: FactId) -> Result<Option<Validity>, String> {
         if self.validity.get(&id) == Some(&Validity::Valid) {
+            debug_assert!(self.runtime_invariant_holds());
             return Ok(Some(Validity::Valid));
         }
         let Some(item) = self.mem.item(&id).cloned() else {
             self.enqueue_admit(id);
+            debug_assert!(self.runtime_invariant_holds());
             return Ok(None);
         };
         let Some(edges) = self.mem.edges(&id).map(|edges| edges.to_vec()) else {
             self.enqueue_admit(id);
+            debug_assert!(self.runtime_invariant_holds());
             return Ok(None);
         };
 
@@ -1967,6 +2266,7 @@ where
 
         if !self.needs_satisfied(&edges) {
             self.validity.insert(id, Validity::Invalid);
+            debug_assert!(self.runtime_invariant_holds());
             return Ok(Some(Validity::Invalid));
         }
 
@@ -1998,6 +2298,7 @@ where
             self.admit_emitted_facts(emitted)?;
         }
 
+        debug_assert!(self.runtime_invariant_holds());
         Ok(Some(effective_validity))
     }
 

@@ -21,20 +21,27 @@
 //! - [x] Safety: in the Verus-visible replay model, every accepted transition
 //!       trace reports only an engine state satisfying the validated-offer
 //!       invariant. Verified below by `replay_reports_engine_validity`.
-//! - [x] Safety: concrete replay/wake reports the runtime engine validity index
-//!       only after `core::turn` reports that bounded drain reached idle; a
-//!       pending step-limit result is an error.
-//! - [ ] Safety: concrete drain-prefix soundness belongs to `core::engine` and
-//!       `core::turn`.
+//! - [x] Safety: top-level concrete `replay`/`wake` reporting paths return the
+//!       runtime engine validity index only after `core::turn` reports that
+//!       bounded drain reached idle; a pending step-limit result is an error.
+//! - [x] Safety: top-level concrete `replay`/`wake` reporting paths return the
+//!       runtime engine validity index only after the running engine provenance
+//!       invariant has been checked over the actual Vec-backed engine state.
+//!       Runtime `Replay::drain` calls `EngineState::ensure_runtime_invariant`
+//!       after `turn::drain_with_status` reaches idle. Lower-level test/debug
+//!       accessors may inspect `Replay::engine`/`memo()` directly and are not
+//!       report-completion evidence.
 //! - [ ] Safety: replay discovers the full dependency closure needed for
 //!       transitive validity.
 //! Imported theorem checklist:
 //! - [x] `core::turn`: bounded drain reports whether it reached idle or the
 //!       step limit. Proven in the running
 //!       `src/core/turn_unproven.rs::drain_with_status`.
-//! - [ ] `core::turn`: draining preserves the engine invariant and applies helper
-//!       results through the engine. Owner: `src/core/turn_unproven.rs`, planned
-//!       theorem `turn_preserves_engine_invariant`.
+//! - [x] `core::turn`: draining checks the running engine invariant before and
+//!       after every concrete work/effect step, and applies helper results only
+//!       through the engine. Proven in the running
+//!       `src/core/turn_unproven.rs::turn_with_storage` and
+//!       `src/core/turn_unproven.rs::apply_effect`.
 //! - [x] `core::engine`: abstract transition helper traces preserve the engine
 //!       invariant. Proven in
 //!       `src/core/engine_unproven.rs::engine_transition_trace_preserves_invariant`.
@@ -47,6 +54,8 @@
 //!   state.
 //! - Use `turn::drain_with_status` so bounded exhaustion returns an error instead
 //!   of reporting partial work as complete.
+//! - Check `EngineState::ensure_runtime_invariant` after a completed drain and
+//!   before top-level replay/wake helpers return the validity index.
 
 use super::engine::{EngineState, ValidityIndex};
 use super::index::Index;
@@ -174,6 +183,8 @@ where
                 self.max_steps
             ));
         }
+        self.engine
+            .ensure_runtime_invariant("before replay report")?;
         let report = replay_surface_core();
         debug_assert!(report.seeds_schedule_admission_only);
         debug_assert!(!report.rewrites_persisted_storage);

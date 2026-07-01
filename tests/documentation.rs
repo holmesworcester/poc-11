@@ -204,8 +204,8 @@ fn proof_plan_records_unproven_to_unsuffixed_migration_and_link_domain_theorem()
         "Malformed `prev`/`root` combinations emit no edges and cannot validate",
         "The link projector proves any valid projection statement is for its own fact id and semantic root",
         "imports the core engine theorem that every Verus-visible validated offer has a valid owner",
-        "Those checked `core::engine`/`core::play` imports are model-scoped",
-        "`link/project` still lists open runtime bridge imports",
+        "It also imports the concrete runtime bridge",
+        "`core::engine` checks the Vec-backed validated-offer/dependency invariant",
         "derivable-chain transitive validity over decoded link facts",
         "The stronger link-owned theorem runs over explicit decoded-link inputs",
         "link derivable through its own `prev/root` fields",
@@ -217,8 +217,9 @@ fn proof_plan_records_unproven_to_unsuffixed_migration_and_link_domain_theorem()
         "Admission now runs through a single `AdmissionPlan`",
         "Turn dispatch and effect-result dispatch now run through concrete",
         "Bounded drain now reports whether it reached idle",
-        "Whole-drain invariant composition still needs the same direct treatment",
-        "direct runtime proof showing concrete replay state supplies those decoded links",
+        "checks the Vec-backed engine invariant before replay reports results",
+        "remaining core proof work is completeness/liveness",
+        "replay completeness showing concrete replay discovers the decoded links",
         "The target composition theorem is",
         "core drain-prefix validated-context provenance",
         "core replay dependency-closure soundness",
@@ -585,7 +586,9 @@ fn proof_target_files_have_verus_invariant_checklists() {
         "Safety: runtime projector state updates are applied only when",
         "runtime_projector_update_owner_gate_core",
         "runtime_enqueue_id_core",
-        "unproved HashMap/HashSet/VecDeque refinement layer",
+        "runtime_engine_invariant_holds_core",
+        "EngineState::runtime_invariant_holds",
+        "EngineState::ensure_runtime_invariant",
         "reject any update whose owner is not the",
         "projected fact",
         "Imported theorem checklist:",
@@ -691,17 +694,23 @@ fn proof_target_files_have_verus_invariant_checklists() {
             "{name} must be complete before the link-family local proof is treated as proven"
         );
     }
-    for required_open_dependency in [
-        "- [ ] `core::engine` runtime bridge",
-        "engine_drain_preserves_runtime_invariant",
-        "- [ ] `core::turn` runtime bridge",
-        "turn_preserves_engine_invariant",
-        "- [ ] `core::play` runtime bridge",
-        "replay_reports_runtime_engine_validity",
+    assert!(
+        !imported_block.contains("- [ ]"),
+        "link project imported theorem checklist must not keep runtime bridge dependencies open"
+    );
+    for required_runtime_dependency in [
+        "- [x] `core::engine` runtime bridge",
+        "runtime_engine_invariant_holds_core",
+        "EngineState::ensure_runtime_invariant",
+        "- [x] `core::turn` runtime bridge",
+        "turn_with_storage",
+        "drain_with_status",
+        "- [x] `core::play` runtime bridge",
+        "Replay::drain",
     ] {
         assert!(
-            imported_block.contains(required_open_dependency),
-            "link project imported theorem checklist must keep runtime bridge dependency open: {required_open_dependency:?}"
+            imported_block.contains(required_runtime_dependency),
+            "link project imported theorem checklist must mention checked runtime dependency: {required_runtime_dependency:?}"
         );
     }
     for required_scope in ["`core::engine` model scope", "`core::play` model scope"] {
@@ -803,7 +812,8 @@ fn core_checklists_mark_open_proof_boundaries_explicitly() {
         "missing loads are ignored",
         "- [x] Safety: bounded drain reports whether the worklist reached idle",
         "Runtime `drain_with_status` uses",
-        "Prove invariant preservation for `drain` next by induction",
+        "Preserve the running engine invariant across drains",
+        "EngineState::ensure_runtime_invariant",
     ] {
         assert!(
             turn.contains(required),
@@ -869,8 +879,8 @@ fn core_checklists_mark_open_proof_boundaries_explicitly() {
         "`core::projector`: the generic interface confines projectors",
         "- [ ] Fact-family projector: the selected family supplies its concrete",
         "canonical codec, extraction, durability, projection, and emitted-fact",
-        "whole-drain",
-        "composition remains open",
+        "runtime_engine_invariant_holds_core",
+        "EngineState::ensure_runtime_invariant",
     ] {
         assert!(
             engine.contains(required),
@@ -1080,6 +1090,9 @@ fn engine_turn_play_proof_status_is_honest() {
         "debug_assert!(!interface.project_has_state)",
         "runtime_context_offer_allowed_core",
         "runtime_record_dependency_core",
+        "runtime_engine_invariant_holds_core",
+        "pub fn runtime_invariant_holds(&self) -> bool",
+        "pub fn ensure_runtime_invariant(&self, phase: &str) -> Result<(), String>",
         "runtime_promote_offer_key_core",
         "runtime_validated_offer_for_has_valid_owner",
         "runtime_dependency_has_valid_provider",
@@ -1152,6 +1165,8 @@ fn engine_turn_play_proof_status_is_honest() {
         "pub fn pop_next_work",
         "pub fn apply_work",
         "pub fn drain_with_status",
+        "engine.ensure_runtime_invariant(\"before turn\")?",
+        "engine.ensure_runtime_invariant(\"after turn\")?",
         "turn_surface_contract",
         "effect_payload_core(",
         "index_contract_core()",
@@ -1168,7 +1183,7 @@ fn engine_turn_play_proof_status_is_honest() {
         "pub fn replay_surface_core",
         "replay_report_surface_contract",
         "src/core/turn_unproven.rs::drain_with_status",
-        "turn_preserves_engine_invariant",
+        "ensure_runtime_invariant(\"before replay report\")",
     ] {
         assert!(
             play.contains(required),
@@ -1326,14 +1341,18 @@ fn link_project_proof_audit_is_structural_not_prose_status() {
             "link project {name} must not contain unchecked local proof items"
         );
     }
-    for required_open_dependency in [
-        "- [ ] `core::engine` runtime bridge",
-        "- [ ] `core::turn` runtime bridge",
-        "- [ ] `core::play` runtime bridge",
+    assert!(
+        !imported_block.contains("- [ ]"),
+        "link project imported checklist must not expose unchecked runtime bridge items"
+    );
+    for required_runtime_dependency in [
+        "- [x] `core::engine` runtime bridge",
+        "- [x] `core::turn` runtime bridge",
+        "- [x] `core::play` runtime bridge",
     ] {
         assert!(
-            imported_block.contains(required_open_dependency),
-            "link project imported checklist must expose open runtime bridge item {required_open_dependency:?}"
+            imported_block.contains(required_runtime_dependency),
+            "link project imported checklist must expose checked runtime bridge item {required_runtime_dependency:?}"
         );
     }
 
@@ -1431,6 +1450,14 @@ fn link_project_imported_theorems_point_to_existing_symbols() {
             "src/core/engine_unproven.rs",
             "engine_dependency_edge_has_valid_provider",
         ),
+        (
+            "src/core/engine_unproven.rs",
+            "runtime_engine_invariant_holds_core",
+        ),
+        ("src/core/engine_unproven.rs", "ensure_runtime_invariant"),
+        ("src/core/turn_unproven.rs", "turn_with_storage"),
+        ("src/core/turn_unproven.rs", "apply_effect"),
+        ("src/core/turn_unproven.rs", "drain_with_status"),
         (
             "src/core/play_unproven.rs",
             "replay_reports_engine_validity",

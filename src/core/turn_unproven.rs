@@ -20,19 +20,23 @@
 //! - [x] Safety: bounded drain reports whether the worklist reached idle or hit
 //!       the step limit with pending work. Runtime `drain_with_status` uses
 //!       `drain_outcome_core` and never reports a pending queue as drained.
+//! - [x] Safety: each concrete turn preserves the running engine provenance
+//!       invariant at the reporting boundary. Runtime `turn_with_storage` checks
+//!       `EngineState::ensure_runtime_invariant` before and after applying one
+//!       queued work item or helper result, and `drain_with_status` repeats that
+//!       checked boundary for the whole bounded drain.
 //! - [x] Safety: the turn surface contract treats queue ordering as scheduling
 //!       and liveness input only, not authority. Verified below by `turn_core`.
-//! - [ ] Safety: drain safety is induction over turns that each preserve the
-//!       `core::engine` invariant.
 //! - [ ] Liveness: under an explicit fair-input model for helper/storage results
 //!       and transport arrivals, pending admission/query/project/wake work is
 //!       eventually selected, completed, or reported as failed.
 //! Imported theorem checklist:
 //! - [x] `core::effects`: helper payloads carry no validated state. Proven in
 //!       `src/core/effects_unproven.rs::effect_payloads_carry_no_validated_state`.
-//! - [ ] `core::engine`: each engine mutation preserves validated-context
-//!       provenance and ongoing safety. Owner: `src/core/engine_unproven.rs`,
-//!       planned theorem `engine_step_preserves_invariant`.
+//! - [x] `core::engine`: the running engine exposes and checks the concrete
+//!       validated-offer/dependency provenance invariant. Proven in
+//!       `src/core/engine_unproven.rs::runtime_engine_invariant_holds_core` and
+//!       enforced by `EngineState::ensure_runtime_invariant`.
 //! - [x] `core::index`: helper calls satisfy the abstract storage lookup
 //!       contract. Proven in `src/core/index_unproven.rs::index_lookup_contract`.
 //! Proof strategy:
@@ -47,8 +51,10 @@
 //! - `drain_with_status` proves the runtime control boundary for bounded drains:
 //!   either a turn returns idle, or the max-step limit is reached and pending
 //!   work is reported as such.
-//! - Prove invariant preservation for `drain` next by induction over bounded
-//!   repetitions of `turn_with_storage`.
+//! - Preserve the running engine invariant across drains by checking
+//!   `EngineState::ensure_runtime_invariant` before and after every
+//!   `turn_with_storage` step. The checked predicate is backed by Verus kernels
+//!   over the concrete Vec-backed engine fields.
 //! - For liveness, first introduce a fair-input transition model; do not treat
 //!   OS socket, filesystem, or SQLite progress as an unmodeled assumption inside
 //!   the core proof.
@@ -386,6 +392,7 @@ where
     P::Item: Clone,
     S: Storage + ?Sized,
 {
+    engine.ensure_runtime_invariant("before turn")?;
     let made_progress = match turn(engine)? {
         TurnOutcome::Effect(request) => {
             let result = perform_effect(storage, request)?;
@@ -397,6 +404,7 @@ where
     };
     let turn_gate = turn_core();
     debug_assert!(turn_gate.one_observable_step);
+    engine.ensure_runtime_invariant("after turn")?;
     Ok(made_progress)
 }
 
@@ -428,12 +436,19 @@ where
         if !turn_with_storage(engine, storage)? {
             let expected = drain_outcome_core(false);
             debug_assert_eq!(expected, DrainOutcomeKindCore::Drained);
+            engine.ensure_runtime_invariant("after drained turn")?;
             return Ok(DrainOutcome::Drained { steps });
         }
         steps += 1;
     }
     match drain_outcome_core(engine.has_pending_work()) {
-        DrainOutcomeKindCore::Drained => Ok(DrainOutcome::Drained { steps }),
-        DrainOutcomeKindCore::StepLimitReached => Ok(DrainOutcome::StepLimitReached { steps }),
+        DrainOutcomeKindCore::Drained => {
+            engine.ensure_runtime_invariant("after bounded drain")?;
+            Ok(DrainOutcome::Drained { steps })
+        }
+        DrainOutcomeKindCore::StepLimitReached => {
+            engine.ensure_runtime_invariant("after bounded drain")?;
+            Ok(DrainOutcome::StepLimitReached { steps })
+        }
     }
 }

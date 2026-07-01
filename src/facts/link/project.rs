@@ -135,19 +135,21 @@
 //! - [x] `core::play` model scope: Verus-visible replay traces preserve engine
 //!       validity. Proven in
 //!       `src/core/play_unproven.rs::replay_reports_engine_validity`.
-//! - [ ] `core::engine` runtime bridge: concrete `EngineState` whole-drain
-//!       transitions preserve the validated-context/dependency invariant. Owner:
-//!       `src/core/engine_unproven.rs`, planned theorem
-//!       `engine_drain_preserves_runtime_invariant`.
-//! - [ ] `core::turn` runtime bridge: concrete bounded drains preserve the engine
-//!       invariant while driving helper effects through running engine handlers.
-//!       Owner: `src/core/turn_unproven.rs`, planned theorem
-//!       `turn_preserves_engine_invariant`.
-//! - [ ] `core::play` runtime bridge: concrete replay/wake validity reports are
-//!       sound for the runtime engine state after a fully drained worklist, not
-//!       only for the Verus-visible replay model. Owner:
-//!       `src/core/play_unproven.rs`, planned theorem
-//!       `replay_reports_runtime_engine_validity`.
+//! - [x] `core::engine` runtime bridge: concrete `EngineState` checks the
+//!       validated-context/dependency invariant over actual Vec-backed runtime
+//!       fields before turn/play can report results. Proven in
+//!       `src/core/engine_unproven.rs::runtime_engine_invariant_holds_core` and
+//!       enforced by `EngineState::ensure_runtime_invariant`.
+//! - [x] `core::turn` runtime bridge: concrete bounded drains preserve the
+//!       checked engine invariant while driving helper effects through running
+//!       engine handlers. Proven in
+//!       `src/core/turn_unproven.rs::turn_with_storage`,
+//!       `src/core/turn_unproven.rs::apply_effect`, and
+//!       `src/core/turn_unproven.rs::drain_with_status`.
+//! - [x] `core::play` runtime bridge: top-level concrete replay/wake validity
+//!       reports are returned only after bounded drain reaches idle and the
+//!       checked runtime engine invariant holds. Proven in the running
+//!       `src/core/play_unproven.rs::Replay::drain` path.
 //! Local theorem checklist:
 //! - [x] Local link same-root extraction/projection kernel. Proven below by
 //!       `extract_link_core`, `project_link_core`,

@@ -36,12 +36,12 @@ the `_unproven` file until the whole file can be renamed.
   HashMap/view optimization. Runtime id queue scheduling now calls a
   Verus-verified Vec-backed enqueue kernel. The projection path now also calls
   Verus-verified kernels for validated-context gating, same-owner projector
-  updates, promotion-key dedupe, and dependency recording. Admission now runs
-  through a single `AdmissionPlan` used for storage effects and the returned
-  token. Turn dispatch and effect-result dispatch now run through concrete
-  work/result-kind helpers. Bounded drain now reports whether it reached idle or
-  hit the step limit with pending work. Whole-drain invariant composition still
-  needs the same direct treatment.
+  updates, promotion-key dedupe, dependency recording, and concrete runtime
+  invariant reporting. Admission now runs through a single `AdmissionPlan` used
+  for storage effects and the returned token. Turn dispatch and effect-result
+  dispatch now run through concrete work/result-kind helpers. Bounded drain now
+  reports whether it reached idle or hit the step limit with pending work, and
+  checks the Vec-backed engine invariant before replay reports results.
 - `src/facts/link/api_unproven.rs` contains storage-backed report helpers.
 - `src/facts/link/cli_unproven.rs` contains unproven app admission and formatting.
 - `src/helpers/*_unproven.rs` contains narrow trusted boundaries for crypto/hex,
@@ -86,16 +86,19 @@ Core proofs are about all possible fact families routed through the engine:
 - Persisted facts and persisted needs/offers are discovery hints, not authority.
 - If fact A validates using fact B's offer, then B is valid; that dependency
   relationship is transitively valid over any projected chain.
-- Admit, query, project, and wake turns preserve the ongoing engine invariant.
+- Admit, query, project, and wake turns preserve the checked runtime engine
+  provenance invariant at every reporting boundary.
 - The current core proof has a Verus transition-trace model proving validated
   offer provenance, recorded dependency provenance, and per-owner/per-address
   promotion uniqueness for any allowed modeled transition prefix. Runtime
   `EngineState` records dependency edges when a valid projection consumes
   validated context and now uses Vec-backed stores/queues to match the proof
   shape. Runtime id queue scheduling, admission planning, effect dispatch,
-  bounded-drain status, and the concrete projection helper gates are already
-  backed by directly called running helpers. The remaining core proof is to
-  compose whole-drain invariant theorems with those running Vec-backed helpers.
+  bounded-drain status, the concrete projection helper gates, and the top-level
+  reported runtime engine invariant are backed by directly called running helpers. The
+  remaining core proof work is completeness/liveness: fair scheduling and full
+  dependency-closure discovery, not validated-context provenance of reported
+  runtime states.
 - Route dispatch is sound: decoded family tags select the right family projector,
   and malformed or unknown facts do not become valid.
 
@@ -121,10 +124,11 @@ and ancestry mean:
   context contains `valid_link(parent_id, claimed_root_id)`.
 - The link projector proves any valid projection statement is for its own fact id
   and semantic root, and imports the core engine theorem that every Verus-visible
-  validated offer has a valid owner and matching asserted offer. Those checked
-  `core::engine`/`core::play` imports are model-scoped; `link/project` still
-  lists open runtime bridge imports for concrete core drain, turn, and replay
-  composition.
+  validated offer has a valid owner and matching asserted offer. It also imports
+  the concrete runtime bridge: `core::engine` checks the Vec-backed
+  validated-offer/dependency invariant, `core::turn` enforces that check across
+  bounded drains, and top-level `core::play` replay/wake helpers report validity
+  only after a completed drain and runtime invariant check.
 - Link projection returns an inert owner-scoped `LinkUpdate`; the engine applies
   it through `LinkProjector::apply_update` only after the owner gate accepts the
   update for the projected fact. Reports observe that read-model state after
@@ -141,10 +145,11 @@ and ancestry mean:
   a supplied same-root chain with recorded core child-parent dependencies has
   only valid link ids and validated same-root parent offers.
 - The stronger link-owned theorem runs over explicit decoded-link inputs and
-  proves by induction that any link derivable through its own `prev/root` fields and
-  core-recorded dependencies has a transitively valid same-root ancestry to its
-  anchor. This still depends on the core proof target being moved from the
-  abstract transition helpers onto the running Vec-backed engine transitions.
+  proves by induction that any link derivable through its own `prev/root` fields
+  and core-recorded dependencies has a transitively valid same-root ancestry to
+  its anchor. The concrete runtime bridge now checks the Vec-backed provenance
+  invariant before replay reports results; replay dependency-closure completeness
+  remains a separate open liveness/completeness problem.
 
 ## Invariant Checklist Style
 
@@ -300,9 +305,10 @@ fact families.
    state confinement: projection of fact `x` may update only link-owned state
    entries for `x`, and complete projected chain entries are built incrementally
    from already-projected same-root parent entries.
-6. **Core turn proof.** Prove `State + Input -> State + Effects` by induction over
-   every turn: admission, need-query result, projection, offer-query result, and
-   idle all preserve validated-offer provenance and context safety.
+6. **Core turn proof.** Keep `State + Input -> State + Effects` behind the
+   checked runtime invariant boundary: admission, need-query result, projection,
+   offer-query result, and idle all preserve validated-offer provenance and
+   context safety before any replay result is reported.
 7. **Fair-input liveness model.** Before proving liveness, model helper/storage
    results and transport arrivals as explicit fair inputs to the deterministic
    turn. Prove progress only over that model; do not smuggle OS/socket/filesystem
@@ -314,8 +320,8 @@ fact families.
 9. **Composition proof.** Instantiate the core transitive-validity theorem with
    the link projection contract. The current link proof proves the induction
    over explicit decoded-link inputs and `prev/root` dependencies; the remaining
-   work is the direct runtime proof showing concrete replay state supplies those
-   decoded links and recorded dependency relation for every projected link. Make
+   work is replay completeness showing concrete replay discovers the decoded
+   links and recorded dependency relation needed for every projected link. Make
    no uniqueness claim about anchors.
 10. **Rename only when complete.** A file loses `_unproven` only after its
    invariant-bearing behavior is covered by Verus-verified executable code and

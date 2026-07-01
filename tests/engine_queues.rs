@@ -2,10 +2,13 @@ use linktoy::core::admit::admission_plan;
 use linktoy::core::admit::admit;
 use linktoy::core::admit::Admitted;
 use linktoy::core::effects::{EffectRequest, EffectResult};
-use linktoy::core::engine::{EdgeAddr, EngineState, Storage};
+use linktoy::core::engine::{
+    runtime_engine_invariant_holds_core, EdgeAddr, EngineState, RecordedDependency,
+    RuntimeAssertedOffer, Storage, ValidityEntry,
+};
 use linktoy::core::index::Index;
 use linktoy::core::item::{fact_id, FactId};
-use linktoy::core::offer::{Key, Offer, Role, Scope};
+use linktoy::core::offer::{Binding, Key, Offer, Polarity, Role, Scope, ValidatedOffer};
 use linktoy::core::projector::{EmittedFact, ProjectOutcome, Projector};
 use linktoy::core::turn::{self, TurnOutcome};
 use linktoy::core::typestate::{Asserted, Context, Validity};
@@ -42,6 +45,10 @@ fn assert_valid(engine: &EngineState<LinkProjector>, id: FactId) {
 }
 
 fn assert_validated_offer_provenance(engine: &EngineState<LinkProjector>) {
+    assert!(
+        engine.runtime_invariant_holds(),
+        "runtime engine invariant must hold"
+    );
     for vo in engine.validated() {
         assert_eq!(
             engine.validity.get(&vo.owner()),
@@ -84,6 +91,120 @@ fn assert_recorded_dependency(
             .iter()
             .any(|dep| dep.consumer == consumer && dep.provider == provider && dep.addr == addr),
         "missing recorded dependency consumer={consumer:?} provider={provider:?}"
+    );
+}
+
+fn runtime_offer(owner: FactId, role: Role, key: Key) -> ValidatedOffer {
+    ValidatedOffer {
+        owner,
+        role,
+        scope: Scope::Local,
+        key,
+        polarity: Polarity::Additive,
+        binding: Binding::Forward,
+    }
+}
+
+fn runtime_addr(role: Role, key: Key) -> EdgeAddr {
+    EdgeAddr {
+        role,
+        scope: Scope::Local,
+        key,
+    }
+}
+
+#[test]
+fn runtime_invariant_kernel_rejects_fabricated_validated_offer() {
+    let owner = [1; 32];
+    let key = Key([2; 32]);
+    let addr = runtime_addr(LINK, key);
+    let validity = vec![ValidityEntry {
+        id: owner,
+        validity: Validity::Valid,
+    }];
+    let validated = vec![runtime_offer(owner, LINK, key)];
+    let dependencies = vec![];
+
+    assert!(
+        !runtime_engine_invariant_holds_core(&vec![], &validity, &validated, &dependencies),
+        "a valid owner is not enough; the validated offer must come from an asserted offer"
+    );
+
+    let asserted = vec![RuntimeAssertedOffer { owner, addr }];
+    assert!(runtime_engine_invariant_holds_core(
+        &asserted,
+        &validity,
+        &validated,
+        &dependencies
+    ));
+}
+
+#[test]
+fn runtime_invariant_kernel_rejects_unbacked_dependency() {
+    let consumer = [3; 32];
+    let provider = [4; 32];
+    let key = Key([5; 32]);
+    let addr = runtime_addr(LINK, key);
+    let validity = vec![
+        ValidityEntry {
+            id: consumer,
+            validity: Validity::Valid,
+        },
+        ValidityEntry {
+            id: provider,
+            validity: Validity::Valid,
+        },
+    ];
+    let asserted = vec![RuntimeAssertedOffer {
+        owner: provider,
+        addr,
+    }];
+    let validated = vec![runtime_offer(provider, LINK, key)];
+    let good_dependency = RecordedDependency {
+        consumer,
+        provider,
+        addr,
+    };
+
+    assert!(runtime_engine_invariant_holds_core(
+        &asserted,
+        &validity,
+        &validated,
+        &vec![good_dependency]
+    ));
+
+    let wrong_addr_dependency = RecordedDependency {
+        addr: runtime_addr(LINK, Key([6; 32])),
+        ..good_dependency
+    };
+    assert!(
+        !runtime_engine_invariant_holds_core(
+            &asserted,
+            &validity,
+            &validated,
+            &vec![wrong_addr_dependency]
+        ),
+        "dependencies must be backed by a matching validated provider offer"
+    );
+
+    let invalid_provider = vec![
+        ValidityEntry {
+            id: consumer,
+            validity: Validity::Valid,
+        },
+        ValidityEntry {
+            id: provider,
+            validity: Validity::Invalid,
+        },
+    ];
+    assert!(
+        !runtime_engine_invariant_holds_core(
+            &asserted,
+            &invalid_provider,
+            &validated,
+            &vec![good_dependency]
+        ),
+        "dependencies must point to providers that are valid in the runtime index"
     );
 }
 
