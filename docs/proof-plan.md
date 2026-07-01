@@ -121,7 +121,10 @@ and ancestry mean:
   context contains `valid_link(parent_id, claimed_root_id)`.
 - The link projector proves any valid projection statement is for its own fact id
   and semantic root, and imports the core engine theorem that every Verus-visible
-  validated offer has a valid owner and matching asserted offer.
+  validated offer has a valid owner and matching asserted offer. Those checked
+  `core::engine`/`core::play` imports are model-scoped; `link/project` still
+  lists open runtime bridge imports for concrete core drain, turn, and replay
+  composition.
 - Link projection returns an inert owner-scoped `LinkUpdate`; the engine applies
   it through `LinkProjector::apply_update` only after the owner gate accepts the
   update for the projected fact. Reports observe that read-model state after

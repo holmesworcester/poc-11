@@ -122,18 +122,32 @@
 //! - [x] `core::typestate`: `Context::has_offer_from` is exact owner-sensitive
 //!       validated-offer lookup. Proven in
 //!       `src/core/typestate.rs::context_lookup_exact`.
-//! - [x] `core::engine`: Verus-visible context/promotion gates relate context
-//!       offers to valid owners. Proven in
+//! - [x] `core::engine` model scope: Verus-visible context/promotion gates
+//!       relate context offers to valid owners. Proven in
 //!       `src/core/engine_unproven.rs::engine_transition_preserves_validated_context_provenance`
 //!       and `src/core/engine_unproven.rs::engine_transition_trace_preserves_invariant`.
-//! - [x] `core::engine`: the Verus-visible engine model exposes statement
-//!       provenance for a validated offer. Proven in
+//! - [x] `core::engine` model scope: the Verus-visible engine model exposes
+//!       statement provenance for a validated offer. Proven in
 //!       `src/core/engine_unproven.rs::engine_validated_offer_for_has_valid_owner`.
-//! - [x] `core::engine`: the Verus-visible engine model exposes dependency
-//!       provenance for recorded consumer/provider edges. Proven in
+//! - [x] `core::engine` model scope: the Verus-visible engine model exposes
+//!       dependency provenance for recorded consumer/provider edges. Proven in
 //!       `src/core/engine_unproven.rs::engine_dependency_edge_has_valid_provider`.
-//! - [x] `core::play`: Verus-visible replay traces preserve engine validity.
-//!       Proven in `src/core/play_unproven.rs::replay_reports_engine_validity`.
+//! - [x] `core::play` model scope: Verus-visible replay traces preserve engine
+//!       validity. Proven in
+//!       `src/core/play_unproven.rs::replay_reports_engine_validity`.
+//! - [ ] `core::engine` runtime bridge: concrete `EngineState` whole-drain
+//!       transitions preserve the validated-context/dependency invariant. Owner:
+//!       `src/core/engine_unproven.rs`, planned theorem
+//!       `engine_drain_preserves_runtime_invariant`.
+//! - [ ] `core::turn` runtime bridge: concrete bounded drains preserve the engine
+//!       invariant while driving helper effects through running engine handlers.
+//!       Owner: `src/core/turn_unproven.rs`, planned theorem
+//!       `turn_preserves_engine_invariant`.
+//! - [ ] `core::play` runtime bridge: concrete replay/wake validity reports are
+//!       sound for the runtime engine state after a fully drained worklist, not
+//!       only for the Verus-visible replay model. Owner:
+//!       `src/core/play_unproven.rs`, planned theorem
+//!       `replay_reports_runtime_engine_validity`.
 //! Local theorem checklist:
 //! - [x] Local link same-root extraction/projection kernel. Proven below by
 //!       `extract_link_core`, `project_link_core`,

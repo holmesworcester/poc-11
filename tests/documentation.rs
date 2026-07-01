@@ -204,6 +204,8 @@ fn proof_plan_records_unproven_to_unsuffixed_migration_and_link_domain_theorem()
         "Malformed `prev`/`root` combinations emit no edges and cannot validate",
         "The link projector proves any valid projection statement is for its own fact id and semantic root",
         "imports the core engine theorem that every Verus-visible validated offer has a valid owner",
+        "Those checked `core::engine`/`core::play` imports are model-scoped",
+        "`link/project` still lists open runtime bridge imports",
         "derivable-chain transitive validity over decoded link facts",
         "The stronger link-owned theorem runs over explicit decoded-link inputs",
         "link derivable through its own `prev/root` fields",
@@ -682,12 +684,30 @@ fn proof_target_files_have_verus_invariant_checklists() {
     let local_block = doc_between(&project, "Local theorem checklist:", "Proof strategy:");
     for (name, block) in [
         ("link project invariant checklist", invariant_block),
-        ("link project imported theorem checklist", imported_block),
         ("link project local theorem checklist", local_block),
     ] {
         assert!(
             !block.contains("- [ ]"),
-            "{name} must be complete before project.rs is treated as proven"
+            "{name} must be complete before the link-family local proof is treated as proven"
+        );
+    }
+    for required_open_dependency in [
+        "- [ ] `core::engine` runtime bridge",
+        "engine_drain_preserves_runtime_invariant",
+        "- [ ] `core::turn` runtime bridge",
+        "turn_preserves_engine_invariant",
+        "- [ ] `core::play` runtime bridge",
+        "replay_reports_runtime_engine_validity",
+    ] {
+        assert!(
+            imported_block.contains(required_open_dependency),
+            "link project imported theorem checklist must keep runtime bridge dependency open: {required_open_dependency:?}"
+        );
+    }
+    for required_scope in ["`core::engine` model scope", "`core::play` model scope"] {
+        assert!(
+            imported_block.contains(required_scope),
+            "checked link project model import must be scoped explicitly: {required_scope:?}"
         );
     }
     for required_symbol in [
@@ -1299,12 +1319,21 @@ fn link_project_proof_audit_is_structural_not_prose_status() {
     let local_block = doc_between(&project, "Local theorem checklist:", "Proof strategy:");
     for (name, block) in [
         ("invariant checklist", invariant_block.as_str()),
-        ("imported theorem checklist", imported_block.as_str()),
         ("local theorem checklist", local_block.as_str()),
     ] {
         assert!(
             !block.contains("- [ ]"),
-            "link project {name} must not contain unchecked proof items"
+            "link project {name} must not contain unchecked local proof items"
+        );
+    }
+    for required_open_dependency in [
+        "- [ ] `core::engine` runtime bridge",
+        "- [ ] `core::turn` runtime bridge",
+        "- [ ] `core::play` runtime bridge",
+    ] {
+        assert!(
+            imported_block.contains(required_open_dependency),
+            "link project imported checklist must expose open runtime bridge item {required_open_dependency:?}"
         );
     }
 
